@@ -1,0 +1,11 @@
+CalcInk — Offline Handwritten Math Solver
+Tech Stack: React 19, Vite, HTML5 Canvas, Web Workers, ONNX Runtime Web (WASM), JavaScript
+
+Short Summary:
+A purely client-side, offline web application for handwritten math recognition and evaluation. Combines an interactive HTML5 Canvas drawing engine with a non-blocking Web Worker ML pipeline (ONNX MNIST CNN for digits + geometric heuristics for operators) and a safe recursive-descent BODMAS parser.
+
+Architecture Overview:
+1. Stroke Capture (Canvas.jsx): Captures freehand coordinate paths with camera pan/zoom and undo/redo state (useHistory.js).
+2. Stroke Segmentation (strokeSegmenter.js): Groups raw strokes into character clusters by spatial proximity and groups clusters into lines in mlWorker.js.
+3. Hybrid Recognition (operatorClassifier.js + mlWorker.js): Classifies operators via geometric stroke heuristics and digits (0-9) via the mnist-8.onnx model running on onnxruntime-web.
+4. Expression Evaluation (mathSolver.js): Parses and evaluates the recognized expression using a recursive-descent parser.

@@ -1,0 +1,148 @@
+/* ── Reset ─────────────────────────────────────────────────────────────────── */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body, html, #root {
+  width: 100vw; height: 100vh; overflow: hidden;
+  font-family: 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  background: #f0f2f5;
+}
+
+/* ── Layout ─────────────────────────────────────────────────────────────────── */
+.app-wrapper.flex-row { display: flex; flex-direction: row; width: 100vw; height: 100vh; position: relative; }
+.canvas-wrapper { flex: 1; position: relative; overflow: hidden; }
+
+/* ── Docked Sidebar ─────────────────────────────────────────────────────────── */
+.docked-sidebar {
+  width: 260px; flex-shrink: 0; height: 100vh;
+  background: #ffffff;
+  border-right: 1px solid #e5e7eb;
+  display: flex; flex-direction: column;
+  z-index: 200; overflow-y: auto;
+  box-shadow: 2px 0 12px rgba(0,0,0,0.07);
+}
+.docked-sidebar::-webkit-scrollbar { width: 4px; }
+.docked-sidebar::-webkit-scrollbar-thumb { background: #e5e7eb; border-radius: 4px; }
+
+.sidebar-header {
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid #f3f4f6;
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+}
+.sidebar-logo {
+  font-weight: 800; font-size: 18px; color: white;
+  letter-spacing: 0.5px; font-style: italic;
+}
+
+.sidebar-section { padding: 14px 16px; border-bottom: 1px solid #f3f4f6; display: flex; flex-direction: column; gap: 10px; }
+.sidebar-label { font-size: 10px; font-weight: 700; color: #9ca3af; letter-spacing: 0.1em; }
+
+/* ── Tool list ──────────────────────────────────────────────────────────────── */
+.tool-list { display: flex; flex-direction: column; gap: 2px; }
+.tool-row-btn {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border: none; border-radius: 8px;
+  background: transparent; cursor: pointer; color: #374151;
+  font-size: 13.5px; font-weight: 500;
+  transition: background 0.15s, color 0.15s;
+  text-align: left; width: 100%;
+}
+.tool-row-btn:hover { background: #f3f4f6; color: #111827; }
+.tool-row-btn.active { background: #eef2ff; color: #4f46e5; font-weight: 700; }
+.tool-row-btn kbd {
+  margin-left: auto; font-size: 10px; font-family: monospace;
+  background: #f3f4f6; color: #6b7280;
+  border: 1px solid #e5e7eb; border-radius: 4px;
+  padding: 1px 5px;
+}
+.tool-row-btn.active kbd { background: #e0e7ff; color: #6366f1; border-color: #c7d2fe; }
+
+/* ── Sub-type list (lines / shapes) ────────────────────────────────────────── */
+.subtype-list { display: flex; flex-direction: column; gap: 3px; }
+.subtype-btn {
+  background: transparent; border: 1px solid #e5e7eb;
+  border-radius: 6px; padding: 7px 10px;
+  font-size: 12.5px; cursor: pointer; text-align: left;
+  color: #374151; transition: all 0.13s;
+}
+.subtype-btn:hover { background: #f9fafb; }
+.subtype-btn.active { background: #eef2ff; color: #4f46e5; border-color: #c7d2fe; font-weight: 600; }
+
+/* ── Eraser modes ───────────────────────────────────────────────────────────── */
+.eraser-modes { display: flex; flex-direction: column; gap: 4px; }
+.eraser-mode-btn {
+  background: transparent; border: 1px solid #e5e7eb;
+  border-radius: 6px; padding: 8px 10px;
+  font-size: 13px; cursor: pointer; text-align: left;
+  color: #374151; display: flex; align-items: center; gap: 8px;
+  transition: all 0.13s;
+}
+.eraser-mode-btn:hover { background: #f9fafb; }
+.eraser-mode-btn.active { background: #eef2ff; color: #4f46e5; border-color: #c7d2fe; font-weight: 600; }
+.eraser-icon { font-size: 16px; }
+
+/* ── Properties ─────────────────────────────────────────────────────────────── */
+.prop-row { display: flex; flex-direction: column; gap: 8px; }
+.prop-row > label { font-size: 12px; color: #6b7280; display: flex; justify-content: space-between; }
+.prop-row > label strong { color: #111827; font-weight: 600; }
+
+.slider-with-dot { display: flex; align-items: center; gap: 10px; }
+.slider-with-dot input { flex: 1; cursor: pointer; accent-color: #4f46e5; }
+.size-dot {
+  border-radius: 50%; min-width: 8px; min-height: 8px; max-width: 32px; max-height: 32px;
+  transition: all 0.2s; flex-shrink: 0; border: 1.5px solid rgba(0,0,0,0.1);
+}
+
+/* ── Color grid ─────────────────────────────────────────────────────────────── */
+.color-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
+.color-swatch {
+  width: 26px; height: 26px; border-radius: 50%;
+  border: 2.5px solid transparent; cursor: pointer; padding: 0;
+  transition: transform 0.13s, border-color 0.13s, box-shadow 0.13s;
+}
+.color-swatch:hover { transform: scale(1.18); }
+.color-swatch.selected { border-color: #4f46e5; transform: scale(1.22); box-shadow: 0 0 0 2px #e0e7ff; }
+
+.custom-color-row { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.custom-color-row label { font-size: 12px; color: #6b7280; }
+.color-picker-input { width: 36px; height: 24px; border: 1px solid #e5e7eb; border-radius: 4px; cursor: pointer; padding: 2px; }
+
+/* ── Background options ──────────────────────────────────────────────────────── */
+.bg-options { display: flex; gap: 6px; }
+.bg-btn {
+  flex: 1; padding: 8px 4px; font-size: 12px; font-weight: 600;
+  border: 1.5px solid #e5e7eb; border-radius: 6px;
+  background: #f9fafb; cursor: pointer; color: #374151; text-align: center; transition: all 0.13s;
+}
+.bg-btn:hover { border-color: #c7d2fe; background: #eef2ff; }
+.bg-btn.active { border-color: #4f46e5; background: #eef2ff; color: #4f46e5; font-weight: 700; }
+
+/* ── Footer ────────────────────────────────────────────────────────────────── */
+.sidebar-footer { margin-top: auto; padding: 12px 16px; border-top: 1px solid #f3f4f6; display: flex; gap: 6px; align-items: center; }
+
+/* ── Shared icon button ─────────────────────────────────────────────────────── */
+.icon-btn {
+  background: transparent; border: none; border-radius: 6px;
+  width: 34px; height: 34px; display: flex; align-items: center; justify-content: center;
+  cursor: pointer; color: #6b7280; transition: all 0.15s; flex-shrink: 0; font-size: 16px;
+}
+.icon-btn:hover { background: #f3f4f6; color: #111827; }
+.icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.icon-btn.danger:hover { background: #fee2e2; color: #dc2626; }
+
+/* ── Hamburger ──────────────────────────────────────────────────────────────── */
+.hamburger-btn {
+  position: absolute; top: 12px; z-index: 300;
+  background: white; border: 1px solid #e5e7eb; border-radius: 8px;
+  width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
+  cursor: pointer; color: #374151; box-shadow: 0 1px 6px rgba(0,0,0,0.08);
+  transition: left 0.2s ease;
+}
+.hamburger-btn:hover { background: #f3f4f6; }
+
+/* ── Zoom bar ───────────────────────────────────────────────────────────────── */
+.zoom-bar {
+  position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
+  background: white; border: 1px solid #e5e7eb; border-radius: 24px;
+  display: flex; align-items: center; gap: 4px; padding: 4px 12px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.09); z-index: 200;
+}
+.zoom-pct { font-size: 13px; font-family: monospace; color: #374151; min-width: 44px; text-align: center; user-select: none; }
