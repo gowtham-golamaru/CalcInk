@@ -1,82 +1,206 @@
 /**
- * Classifies a cluster of strokes into an operator using purely geometric heuristics.
- * Returns null if it doesn't confidently match an operator.
+ * Classifies a cluster of strokes into an operator (+, -, *, /, =, .)
+ * using scale-invariant geometric heuristics.
+ * Returns null if the cluster does not confidently match an operator (e.g. digits).
  */
+
+function getStrokeBounds(points) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const w = maxX - minX;
+  const h = maxY - minY;
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    w,
+    h,
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+  };
+}
+
+/**
+ * Checks if a stroke's points lie close to a straight line segment
+ * between its start and end points. Rejects loops and doubled-back strokes.
+ */
+function isStraightLine(points, maxDeviationRatio = 0.22) {
+  if (!points || points.length < 2) return true;
+
+  const b = getStrokeBounds(points);
+  const extent = Math.max(b.w, b.h);
+  if (extent < 4) return true; // tiny stroke / dot
+
+  const start = points[0];
+  const end = points[points.length - 1];
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const chordLen = Math.hypot(dx, dy);
+  if (chordLen < extent * 0.6) return false; // loop or doubled-back stroke
+
+  let maxDist = 0;
+  for (let i = 1; i < points.length - 1; i++) {
+    const p = points[i];
+    const dist = Math.abs(dy * p.x - dx * p.y + end.x * start.y - end.y * start.x) / chordLen;
+    if (dist > maxDist) maxDist = dist;
+  }
+
+  return maxDist / chordLen <= maxDeviationRatio;
+}
+
+/**
+ * Checks whether two strokes overlap and their bounding-box centers are close.
+ */
+function crossesNearCenter(s1, s2) {
+  const b1 = getStrokeBounds(s1.points);
+  const b2 = getStrokeBounds(s2.points);
+
+  const overlapX = Math.min(b1.maxX, b2.maxX) - Math.max(b1.minX, b2.minX);
+  const overlapY = Math.min(b1.maxY, b2.maxY) - Math.max(b1.minY, b2.minY);
+  if (overlapX < -4 || overlapY < -4) return false;
+
+  // Centers should be reasonably close relative to each stroke's span
+  const dx = Math.abs(b1.cx - b2.cx);
+  const dy = Math.abs(b1.cy - b2.cy);
+  const maxSpanX = Math.max(b1.w, b2.w, 10);
+  const maxSpanY = Math.max(b1.h, b2.h, 10);
+
+  return dx <= maxSpanX * 0.35 && dy <= maxSpanY * 0.35;
+}
+
 export function classifyOperator(cluster) {
-  const { strokes, bounds } = cluster;
+  const { strokes, bounds, scale: clusterScale } = cluster;
   const numStrokes = strokes.length;
   const { width, height } = bounds;
+  const scale = clusterScale || Math.max(width, height, 30);
 
-  // Tiny dot (.)
-  if (numStrokes === 1 && width < 15 && height < 15) {
-    return '.';
+  // 1. Single-stroke operators: `.`, `-` and `/`
+  if (numStrokes === 1) {
+    const pts = strokes[0].points;
+
+    // Tiny dot (.) relative to character scale
+    if (width <= scale * 0.24 && height <= scale * 0.24 && Math.max(width, height) <= 22) {
+      return '.';
+    }
+
+    // Minus (-): straight, wide horizontal bar
+    if (width > Math.max(height * 2.2, scale * 0.28) && height <= scale * 0.35 && isStraightLine(pts)) {
+      return '-';
+    }
+
+    // Slash (/): straight diagonal leaning right (either drawing direction).
+    // The width check separates it from a plain vertical "1".
+    // A slanted "1" can still slip through, so tune on real samples.
+    if (
+      isStraightLine(pts) &&
+      height >= scale * 0.4 &&
+      width >= scale * 0.25 &&
+      width <= height * 1.2
+    ) {
+      const a = pts[0];
+      const z = pts[pts.length - 1];
+      if ((z.x - a.x) * (z.y - a.y) < 0) return '/';
+    }
+
+    return null;
   }
 
-  // Minus (-)
-  // Single stroke, very wide relative to height
-  if (numStrokes === 1 && width > height * 2 && height < 40) {
-    return '-';
-  }
-
-  const getBounds = (points) => {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    points.forEach(p => {
-      if(p.x<minX)minX=p.x; if(p.y<minY)minY=p.y;
-      if(p.x>maxX)maxX=p.x; if(p.y>maxY)maxY=p.y;
-    });
-    return {minX, minY, maxX, maxY, w: maxX-minX, h: maxY-minY};
-  };
-
-  // Equals (=) or Plus (+) or Multiply (*)
+  // 2. Two-stroke operators: `=`, `+`, `*`
   if (numStrokes === 2) {
-    const b1 = getBounds(strokes[0].points);
-    const b2 = getBounds(strokes[1].points);
-    
-    // Check if they are stacked vertically (Equals)
-    // Their Y bounds should not overlap much, or one is clearly above the other
-    const center1Y = (b1.minY + b1.maxY) / 2;
-    const center2Y = (b2.minY + b2.maxY) / 2;
-    
-    // If they are stacked, they are `=`
-    // Plus/Multiply crosses each other, so their Y centers are very close, and they intersect in Y
-    const yOverlap = Math.max(0, Math.min(b1.maxY, b2.maxY) - Math.max(b1.minY, b2.minY));
-    const minHeight = Math.min(b1.h, b2.h);
-    
-    if (yOverlap < minHeight * 0.5 && Math.abs(center1Y - center2Y) > minHeight * 0.5) {
-      // They are stacked -> =
-      return '=';
+    const s1 = strokes[0];
+    const s2 = strokes[1];
+    const b1 = getStrokeBounds(s1.points);
+    const b2 = getStrokeBounds(s2.points);
+
+    const straight1 = isStraightLine(s1.points, 0.24);
+    const straight2 = isStraightLine(s2.points, 0.24);
+    if (!straight1 || !straight2) {
+      // Curved 2-stroke digits (e.g. 5, 2, 3, 8) -> let MNIST classify
+      return null;
     }
-    
-    // They intersect. It's either + or *
-    // Plus has one vertical and one horizontal
-    const isB1Horizontal = b1.w > b1.h;
-    const isB2Horizontal = b2.w > b2.h;
-    
-    if (isB1Horizontal !== isB2Horizontal) {
-      return '+'; // One is wide, one is tall
-    } else {
-      // Both are roughly square (diagonal lines)
-      return '*';
+
+    const isHoriz1 = b1.w > Math.max(b1.h * 1.6, scale * 0.25);
+    const isHoriz2 = b2.w > Math.max(b2.h * 1.6, scale * 0.25);
+    const isVert1 = b1.h > Math.max(b1.w * 1.6, scale * 0.25);
+    const isVert2 = b2.h > Math.max(b2.w * 1.6, scale * 0.25);
+
+    // Equals (=): two horizontal strokes stacked vertically with X-overlap
+    if (isHoriz1 && isHoriz2) {
+      const yOverlap = Math.max(0, Math.min(b1.maxY, b2.maxY) - Math.max(b1.minY, b2.minY));
+      const xOverlap = Math.max(0, Math.min(b1.maxX, b2.maxX) - Math.max(b1.minX, b2.minX));
+      const minW = Math.max(1, Math.min(b1.w, b2.w));
+      const gap = Math.abs(b1.cy - b2.cy);
+      // Gap limit mirrors the segmenter's stacked-symbol merge rule
+      const maxGap = Math.max(Math.max(b1.w, b2.w) * 0.8, scale * 0.9);
+      if (
+        yOverlap <= Math.max(b1.h, b2.h) * 0.35 &&
+        xOverlap >= minW * 0.35 &&
+        gap <= maxGap
+      ) {
+        return '=';
+      }
+      return null;
     }
+
+    // Plus (+): one horizontal, one vertical, crossing near their centers
+    if ((isHoriz1 && isVert2) || (isVert1 && isHoriz2)) {
+      if (crossesNearCenter(s1, s2)) {
+        return '+';
+      }
+      // Otherwise likely a 2-stroke `7` or `4` -> let MNIST classify
+      return null;
+    }
+
+    // Multiply (×): two diagonal strokes with opposite slopes crossing near center
+    const isDiag1 = !isHoriz1 && !isVert1 && b1.w >= scale * 0.2 && b1.h >= scale * 0.2;
+    const isDiag2 = !isHoriz2 && !isVert2 && b2.w >= scale * 0.2 && b2.h >= scale * 0.2;
+    if (isDiag1 && isDiag2 && crossesNearCenter(s1, s2)) {
+      const p1a = s1.points[0];
+      const p1b = s1.points[s1.points.length - 1];
+      const p2a = s2.points[0];
+      const p2b = s2.points[s2.points.length - 1];
+      const slope1 = (p1b.y - p1a.y) / ((p1b.x - p1a.x) || 1e-5);
+      const slope2 = (p2b.y - p2a.y) / ((p2b.x - p2a.x) || 1e-5);
+      if (slope1 * slope2 < 0) {
+        return '*';
+      }
+    }
+
+    return null;
   }
 
-  // Divide (/)
-  // Three strokes: one horizontal line, two dots
+  // 3. Three-stroke operator: `÷` (one horizontal bar + one dot above + one dot below)
   if (numStrokes === 3) {
-    let wideCount = 0;
-    let dotCount = 0;
-    
-    strokes.forEach(s => {
-      const b = getBounds(s.points);
-      if (b.w > b.h * 1.5) wideCount++;
-      else if (b.w < 25 && b.h < 25) dotCount++;
-    });
-    
-    if (wideCount >= 1 && dotCount >= 2) {
-      return '/';
+    let bar = null;
+    const dots = [];
+
+    for (const s of strokes) {
+      const b = getStrokeBounds(s.points);
+      if (!bar && b.w > Math.max(b.h * 1.6, scale * 0.25) && isStraightLine(s.points, 0.24)) {
+        bar = b;
+      } else if (b.w <= scale * 0.28 && b.h <= scale * 0.28) {
+        dots.push(b);
+      } else {
+        return null;
+      }
     }
+
+    if (bar && dots.length === 2) {
+      const [top, bottom] = dots[0].cy < dots[1].cy ? dots : [dots[1], dots[0]];
+      const centered = (d) => Math.abs(d.cx - bar.cx) <= bar.w * 0.4;
+      if (top.cy < bar.cy && bottom.cy > bar.cy && centered(top) && centered(bottom)) {
+        return '/';
+      }
+    }
+
+    return null;
   }
 
-  // Not confidently an operator, probably a digit
   return null;
 }

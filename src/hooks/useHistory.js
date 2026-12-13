@@ -9,29 +9,12 @@ export default function useHistory(initialStrokes = []) {
   
   const debounceRef = useRef(null);
 
-  // Load from localStorage on mount
+  // Clear any legacy persisted strokes on mount so refresh always starts clean
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('calcink_strokes');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setState({ history: [parsed], index: 0 });
-        }
-      }
+      localStorage.removeItem('calcink_strokes');
     } catch (e) {}
   }, []);
-
-  // Debounced localStorage save
-  useEffect(() => {
-    const current = state.history[state.index];
-    if (!current) return;
-    clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      try { localStorage.setItem('calcink_strokes', JSON.stringify(current)); } catch (e) {}
-    }, 500);
-    return () => clearTimeout(debounceRef.current);
-  }, [state]);
 
   const addAction = useCallback((newStrokesOrUpdater) => {
     setState(prev => {

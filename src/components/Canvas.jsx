@@ -21,7 +21,7 @@ function arrowHead(ctx, from, to, size = 10) {
 /* ─── Canvas Component ────────────────────────────────────────────────────── */
 export default function Canvas({
   backgroundStyle, activeTool, strokeColor, strokeWidth,
-  strokes, setStrokes, eraserMode, lineSubtype, shapeSubtype, camera, setCamera, workerRef, mlAnswers = []
+  strokes, setStrokes, eraserMode, lineSubtype, shapeSubtype, camera, setCamera, workerRef, mlAnswers = [], onClearPending
 }) {
   const mainRef    = useRef(null);
   const offRef     = useRef(document.createElement('canvas'));
@@ -383,60 +383,60 @@ export default function Canvas({
 
   /* ─── ML Inference Trigger ──────────────────────────────────────────────── */
   useEffect(() => {
-    if (!workerRef?.current || strokes.length === 0) return;
     clearTimeout(idleTimer.current);
+    if (!workerRef?.current || strokes.length === 0) {
+      onClearPending?.();
+      return;
+    }
     idleTimer.current = setTimeout(() => {
-      // Process erasers analytically to remove erased points
-      let validStrokes = strokes.filter(s => s.type === 'freehand' && s.tool === 'pen').map(s => ({...s, points: [...s.points]}));
+      // Send ALL pen strokes (old lines included). App.jsx replaces a solved
+      // line when its strokes change, so edits to old lines update in place
+      // instead of creating a new line.
+      let validStrokes = strokes
+        .filter(s => s.type === 'freehand' && s.tool === 'pen' && s.points?.length > 0)
+        .map(s => ({ ...s, points: [...s.points] }));
       const erasers = strokes.filter(s => s.tool === 'point-eraser' || s.tool === 'area-eraser');
-      
-      erasers.forEach(eraser => {
-        const radius = eraser.tool === 'area-eraser' ? 30 : 10;
-        validStrokes.forEach(vStroke => {
-          vStroke.points = vStroke.points.filter(p => {
-            return !eraser.points.some(ep => Math.abs(p.x - ep.x) < radius && Math.abs(p.y - ep.y) < radius && Math.hypot(p.x - ep.x, p.y - ep.y) < radius);
-          });
-        });
-      });
-      
-      // Split strokes that were broken by erasers
-      const finalStrokes = [];
-      validStrokes.forEach(vStroke => {
-        if (vStroke.points.length === 0) return;
-        let currentSplit = [vStroke.points[0]];
-        for (let i = 1; i < vStroke.points.length; i++) {
-          const prev = vStroke.points[i-1];
-          const curr = vStroke.points[i];
-          if (Math.hypot(curr.x - prev.x, curr.y - prev.y) > 20) {
-            finalStrokes.push({ ...vStroke, points: currentSplit });
-            currentSplit = [curr];
-          } else {
-            currentSplit.push(curr);
-          }
-        }
-        if (currentSplit.length > 0) finalStrokes.push({ ...vStroke, points: currentSplit });
-      });
-      
-      validStrokes = finalStrokes;
-      if (validStrokes.length === 0) return;
 
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      validStrokes.forEach(s => {
-        s.points.forEach(p => {
-          if (p.x < minX) minX = p.x;
-          if (p.y < minY) minY = p.y;
-          if (p.x > maxX) maxX = p.x;
-          if (p.y > maxY) maxY = p.y;
+      if (erasers.length > 0) {
+        const finalStrokes = [];
+        validStrokes.forEach(vStroke => {
+          let currentSplit = [];
+          for (const p of vStroke.points) {
+            const isErased = erasers.some(eraser => {
+              const radius = eraser.tool === 'area-eraser' ? 30 : 10;
+              return eraser.points.some(
+                ep => Math.abs(p.x - ep.x) < radius && Math.abs(p.y - ep.y) < radius && Math.hypot(p.x - ep.x, p.y - ep.y) < radius
+              );
+            });
+            if (isErased) {
+              if (currentSplit.length > 0) {
+                finalStrokes.push({ ...vStroke, points: currentSplit });
+                currentSplit = [];
+              }
+            } else {
+              currentSplit.push(p);
+            }
+          }
+          if (currentSplit.length > 0) {
+            finalStrokes.push({ ...vStroke, points: currentSplit });
+          }
         });
-      });
+        validStrokes = finalStrokes;
+      }
+
+      if (validStrokes.length === 0) {
+        onClearPending?.();
+        return;
+      }
 
       workerRef.current.postMessage({ 
         type: 'predict', 
         strokes: validStrokes,
         id: Date.now() 
       });
-    }, 600); // Trigger much faster (600ms) after user stops drawing
-  }, [strokes, workerRef, drawStroke]);
+    }, 600); // Trigger 600ms after user stops drawing
+    return () => clearTimeout(idleTimer.current);
+  }, [strokes, workerRef]);
 
   /* ─── Wheel zoom ────────────────────────────────────────────────────────── */
   useEffect(() => {
