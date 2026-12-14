@@ -1,18 +1,10 @@
 /**
  * Segments an array of strokes into individual character clusters using 2D
- * spatial proximity, and groups clusters into separate lines & equations.
+ * polyline proximity + spatial rules, and groups clusters into lines & equations.
  */
 
-// --- Tunables -------------------------------------------------------------
-// A stroke this small (relative to character scale) counts as a dot.
-// Matches the dot threshold in operatorClassifier.
 const DOT_RATIO = 0.24;
-
-// Two non-dot strokes whose boxes overlap horizontally by less than this
-// fraction of the narrower stroke are treated as neighbouring characters
-// (e.g. slanted "12"), not parts of one character.
 const MIN_X_OVERLAP_RATIO = 0.25;
-// --------------------------------------------------------------------------
 
 function computeBounds(points) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -37,7 +29,69 @@ function computeBounds(points) {
 function axisGap(aMin, aMax, bMin, bMax) {
   if (aMax < bMin) return bMin - aMax;
   if (bMax < aMin) return aMin - bMax;
-  return 0; // overlapping
+  return 0;
+}
+
+function distToSegSq(p, v, w) {
+  const l2 = (w.x - v.x) ** 2 + (w.y - v.y) ** 2;
+  if (l2 === 0) return (p.x - v.x) ** 2 + (p.y - v.y) ** 2;
+  const t = Math.max(0, Math.min(1, ((p.x - v.x) * (w.x - v.x) + (p.y - v.y) * (w.y - v.y)) / l2));
+  return (p.x - (v.x + t * (w.x - v.x))) ** 2 + (p.y - (v.y + t * (w.y - v.y))) ** 2;
+}
+
+function ccw(A, B, C) {
+  return (C.y - A.y) * (B.x - A.x) > (B.y - A.y) * (C.x - A.x);
+}
+
+function segmentsIntersect(p1, p2, q1, q2) {
+  return ccw(p1, q1, q2) !== ccw(p2, q1, q2) && ccw(p1, p2, q1) !== ccw(p1, p2, q2);
+}
+
+/**
+ * Returns true if two polylines intersect or come within `maxDist` pixels of
+ * each other (handles overlapping bounding boxes of non-touching characters).
+ */
+function strokesTouchOrClose(ptsA, ptsB, maxDist) {
+  const maxDistSq = maxDist * maxDist;
+
+  // Subsample dense strokes for O(1)-ish speed on long mouse paths
+  const stepA = Math.max(1, Math.floor(ptsA.length / 24));
+  const stepB = Math.max(1, Math.floor(ptsB.length / 24));
+
+  const aSample = [];
+  for (let i = 0; i < ptsA.length; i += stepA) aSample.push(ptsA[i]);
+  if (aSample[aSample.length - 1] !== ptsA[ptsA.length - 1]) aSample.push(ptsA[ptsA.length - 1]);
+
+  const bSample = [];
+  for (let i = 0; i < ptsB.length; i += stepB) bSample.push(ptsB[i]);
+  if (bSample[bSample.length - 1] !== ptsB[ptsB.length - 1]) bSample.push(ptsB[ptsB.length - 1]);
+
+  for (let i = 0; i < aSample.length; i++) {
+    const pa = aSample[i];
+    if (bSample.length === 1) {
+      if (distToSegSq(pa, bSample[0], bSample[0]) <= maxDistSq) return true;
+    } else {
+      for (let j = 1; j < bSample.length; j++) {
+        if (distToSegSq(pa, bSample[j - 1], bSample[j]) <= maxDistSq) return true;
+        if (i > 0 && segmentsIntersect(aSample[i - 1], pa, bSample[j - 1], bSample[j])) {
+          return true;
+        }
+      }
+    }
+  }
+
+  for (let j = 0; j < bSample.length; j++) {
+    const pb = bSample[j];
+    if (aSample.length === 1) {
+      if (distToSegSq(pb, aSample[0], aSample[0]) <= maxDistSq) return true;
+    } else {
+      for (let i = 1; i < aSample.length; i++) {
+        if (distToSegSq(pb, aSample[i - 1], aSample[i]) <= maxDistSq) return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 function median(values, fallback = 40) {
@@ -50,17 +104,29 @@ function median(values, fallback = 40) {
 }
 
 /**
- * Estimates a reference character scale from stroke heights (ignoring tiny dots).
+ * Estimates a reference character scale from non-flat strokes (ignoring `-`, `=`, and dots)
+ * so flat operator bars don't drag the scale down.
  */
 export function estimateCharacterScale(strokeBoxes) {
-  const heights = strokeBoxes
+  const nonFlatHeights = strokeBoxes
+    .filter((b) => b.height >= 16 && b.height >= b.width * 0.4)
+    .map((b) => b.height);
+
+  if (nonFlatHeights.length > 0) {
+    const sorted = [...nonFlatHeights].sort((a, b) => a - b);
+    const p60 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.6))];
+    return Math.max(28, p60);
+  }
+
+  const fallbackHeights = strokeBoxes
     .map((b) => Math.max(b.height, b.width * 0.5))
     .filter((h) => h >= 12);
-  return Math.max(24, median(heights, 45));
+  return Math.max(28, median(fallbackHeights, 45));
 }
 
 /**
- * Segments freehand strokes into character clusters using 2D connected components.
+ * Segments freehand strokes into character clusters using 2D connected components
+ * with polyline distance verification for overlapping bounding boxes.
  */
 export function segmentStrokes(strokes) {
   if (!strokes || strokes.length === 0) return [];
@@ -86,8 +152,8 @@ export function segmentStrokes(strokes) {
   const maxGapY = Math.max(8, scale * 0.35);
 
   const isDot = (b) => b.width <= scale * DOT_RATIO && b.height <= scale * DOT_RATIO;
+  const isFlatBar = (b) => b.height <= scale * 0.35 && b.width >= scale * 0.25;
 
-  // Union-Find for 2D connected components (iterative, with path compression)
   const parent = boxes.map((_, i) => i);
   const find = (x) => {
     let root = x;
@@ -121,31 +187,57 @@ export function segmentStrokes(strokes) {
       const dotA = isDot(a);
       const dotB = isDot(b);
 
-      // A dot only joins a stroke it sits above/below/inside (like the dots of `÷`).
-      // A dot beside a digit (decimal point) stays its own cluster so it can be read as `.`
-      if (dotA !== dotB && xOverlap <= 0) continue;
+      // A dot only joins a flat horizontal bar (like `÷`), never a tall digit (decimal point stays alone).
+      if (dotA !== dotB) {
+        const other = dotA ? b : a;
+        const dot = dotA ? a : b;
+        if (!isFlatBar(other)) continue;
+        const dotPad = Math.max(4, scale * 0.08);
+        const dotInsideBarX = dot.centerX >= other.minX - dotPad && dot.centerX <= other.maxX + dotPad;
+        if (!dotInsideBarX) continue;
+      }
 
       // Barely-overlapping boxes are neighbouring characters (slanted handwriting),
       // not parts of one character.
       if (!dotA && !dotB && xOverlap > 0 && xOverlap < minW * MIN_X_OVERLAP_RATIO) continue;
 
-      // Standard 2D proximity: overlapping/close in both X and Y
+      // When two non-dot, non-flat strokes overlap in bounding boxes, require their
+      // actual ink polylines to touch or come close (prevents merging `/`+`2` or `(`+`3`).
+      const touchThreshold = Math.max(8, scale * 0.16);
+      if (!dotA && !dotB && !isFlatBar(a) && !isFlatBar(b) && gy <= maxGapY) {
+        if (strokesTouchOrClose(a.stroke.points, b.stroke.points, touchThreshold)) {
+          union(i, j);
+        }
+        continue;
+      }
+
+      // Standard 2D proximity for remaining cases (e.g. `+` bar + stem, `÷` dot + bar)
       if (gy <= maxGapY) {
-        union(i, j);
+        // For flat bar + tall stem (`+`, `4`, `7`), ensure ink comes reasonably close
+        if (!dotA && !dotB && (isFlatBar(a) !== isFlatBar(b))) {
+          if (strokesTouchOrClose(a.stroke.points, b.stroke.points, Math.max(10, scale * 0.22))) {
+            union(i, j);
+          }
+        } else {
+          union(i, j);
+        }
         continue;
       }
 
       // Special case for stacked symbols (`=` and `÷`):
-      // Strokes overlap in X, are horizontally aligned, and have a moderate Y gap.
+      const bar = a.width >= b.width ? a : b;
+      const other = a.width >= b.width ? b : a;
+      const xPad = Math.max(6, scale * 0.12);
+      const centerInsideBar = other.centerX >= bar.minX - xPad && other.centerX <= bar.maxX + xPad;
+
       const isFlatOrDotA = a.height <= scale * 0.35;
       const isFlatOrDotB = b.height <= scale * 0.35;
 
       if (
         isFlatOrDotA &&
         isFlatOrDotB &&
-        xOverlap >= minW * 0.3 &&
-        Math.abs(a.centerX - b.centerX) <= maxW * 0.55 &&
-        gy <= Math.max(scale * 1.15, maxW * 0.7)
+        (centerInsideBar || (xOverlap >= minW * 0.3 && Math.abs(a.centerX - b.centerX) <= maxW * 0.55)) &&
+        gy <= Math.max(scale * 1.2, maxW * 0.75)
       ) {
         union(i, j);
       }
@@ -188,8 +280,8 @@ export function segmentStrokes(strokes) {
 }
 
 /**
- * Groups character clusters into horizontal lines, and splits each line into
- * distinct equations if there is a wide horizontal gap between expressions.
+ * Groups character clusters into horizontal lines, assigns each line its own
+ * local character scale, and splits side-by-side equations on wide gaps.
  */
 export function groupClustersIntoLines(clusters) {
   if (!clusters || clusters.length === 0) return [];
@@ -219,7 +311,6 @@ export function groupClustersIntoLines(clusters) {
     const avgScale = sumHeight / currentLine.length;
     const cCenterY = (c.bounds.minY + c.bounds.maxY) / 2;
 
-    // Mostly scale-relative; the small floor only guards against tiny handwriting
     if (Math.abs(cCenterY - lineCenterY) <= Math.max(20, avgScale * 0.9)) {
       currentLine.push(c);
     } else {
@@ -229,15 +320,23 @@ export function groupClustersIntoLines(clusters) {
   }
   if (currentLine.length > 0) lines.push(currentLine);
 
-  // Sort each line left-to-right and split side-by-side equations on wide gaps
   const equations = [];
   for (const line of lines) {
     line.sort((a, b) => a.bounds.minX - b.bounds.minX);
-    const lineScale = median(
-      line.map((c) => Math.max(c.bounds.height, c.bounds.width, c.scale || 40)),
-      45
-    );
-    // Scale-relative (was a fixed 120px floor, which broke for small/large handwriting)
+
+    // Local line scale from non-flat clusters on this line
+    const tallHeights = line
+      .filter((c) => c.bounds.height >= 16 && c.bounds.height >= c.bounds.width * 0.4)
+      .map((c) => c.bounds.height);
+    const lineScale =
+      tallHeights.length > 0
+        ? Math.max(28, median(tallHeights, 45))
+        : median(line.map((c) => Math.max(c.bounds.height, c.bounds.width, c.scale || 40)), 45);
+
+    for (const c of line) {
+      c.scale = lineScale;
+    }
+
     const splitGapX = Math.max(60, lineScale * 2.5);
 
     let currentEq = [line[0]];

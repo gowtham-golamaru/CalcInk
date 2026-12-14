@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   Menu, Undo, Redo, Trash2, Hand,
   PenTool, Highlighter, Eraser, Square, Minus,
-  ZoomIn, ZoomOut, ArrowRight, Circle, Triangle
+  ZoomIn, ZoomOut, ArrowRight, Circle, Triangle, Download
 } from 'lucide-react';
 import './Toolbar.css';
 
@@ -83,7 +83,7 @@ function ShapesIcon({ size = 17 }) {
 }
 
 export default function Toolbar({
-  onClear, undo, redo, canUndo, canRedo,
+  onClear, onExportPng, undo, redo, canUndo, canRedo,
   backgroundStyle, setBackgroundStyle,
   activeTool, setActiveTool,
   strokeColor, setStrokeColor,
@@ -246,6 +246,7 @@ export default function Toolbar({
           <div className="sidebar-footer">
             <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)"><Undo size={18}/></button>
             <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)"><Redo size={18}/></button>
+            <button className="icon-btn" onClick={onExportPng} title="Export PNG"><Download size={18}/></button>
             <button className="icon-btn danger" onClick={onClear} disabled={!canUndo} title="Clear All"><Trash2 size={18}/></button>
           </div>
         </div>

@@ -1,103 +1,128 @@
 /**
- * A safe recursive-descent math parser supporting +, -, *, /, and parentheses.
+ * Safe recursive-descent AST math parser supporting +, -, *, /, and parentheses.
  * Replaces unsafe eval() / new Function().
  */
-export function solveMath(equationStr) {
+
+function round4(val) {
+  return Math.round(val * 10000) / 10000;
+}
+
+function parseToAst(clean) {
+  let pos = 0;
+
+  function parseExpression() {
+    let node = parseTerm();
+    while (pos < clean.length && (clean[pos] === '+' || clean[pos] === '-')) {
+      const op = clean[pos++];
+      const right = parseTerm();
+      node = { type: 'binary', op, left: node, right };
+    }
+    return node;
+  }
+
+  function parseTerm() {
+    let node = parseFactor();
+    while (pos < clean.length && (clean[pos] === '*' || clean[pos] === '/')) {
+      const op = clean[pos++];
+      const right = parseFactor();
+      node = { type: 'binary', op, left: node, right };
+    }
+    return node;
+  }
+
+  function parseFactor() {
+    if (pos >= clean.length) throw new Error('Syntax');
+
+    let sign = 1;
+    if (clean[pos] === '+' || clean[pos] === '-') {
+      sign = clean[pos++] === '-' ? -1 : 1;
+    }
+
+    if (clean[pos] === '(') {
+      pos++;
+      const inner = parseExpression();
+      if (pos >= clean.length || clean[pos] !== ')') {
+        throw new Error('Syntax');
+      }
+      pos++;
+      return sign === -1 ? { type: 'neg', child: inner } : inner;
+    }
+
+    const startPos = pos;
+    let hasDot = false;
+    while (pos < clean.length && ((clean[pos] >= '0' && clean[pos] <= '9') || clean[pos] === '.')) {
+      if (clean[pos] === '.') {
+        if (hasDot) throw new Error('Syntax');
+        hasDot = true;
+      }
+      pos++;
+    }
+
+    if (pos === startPos) {
+      throw new Error('Syntax');
+    }
+
+    const num = parseFloat(clean.substring(startPos, pos));
+    return { type: 'number', value: sign * num };
+  }
+
+  const ast = parseExpression();
+  if (pos < clean.length) {
+    throw new Error('Syntax');
+  }
+  return ast;
+}
+
+function evalAst(node, steps) {
+  if (node.type === 'number') return node.value;
+  if (node.type === 'neg') return -evalAst(node.child, steps);
+
+  const l = evalAst(node.left, steps);
+  const r = evalAst(node.right, steps);
+  let res;
+  if (node.op === '+') res = l + r;
+  else if (node.op === '-') res = l - r;
+  else if (node.op === '*') res = l * r;
+  else {
+    if (r === 0) throw new Error('DivisionByZero');
+    res = l / r;
+  }
+  steps.push(`${round4(l)} ${node.op} ${round4(r)} = ${round4(res)}`);
+  return res;
+}
+
+/**
+ * Evaluates an arithmetic expression and returns { equation, answer, steps }.
+ */
+export function solveMathWithSteps(equationStr) {
   if (!equationStr) return null;
 
-  // Normalize equation string
-  // We use * and / directly from the ML output now
-  let clean = equationStr
+  const clean = equationStr
     .replace(/\s+/g, '')
-    .replace(/=+$/, ''); // remove trailing equals
+    .replace(/=+$/, '');
 
   if (clean.length === 0) return null;
 
   try {
-    let pos = 0;
+    const ast = parseToAst(clean);
+    const steps = [];
+    const result = evalAst(ast, steps);
 
-    function parseExpression() {
-      let result = parseTerm();
-      while (pos < clean.length && (clean[pos] === '+' || clean[pos] === '-')) {
-        const op = clean[pos++];
-        const right = parseTerm();
-        if (op === '+') result += right;
-        else result -= right;
-      }
-      return result;
-    }
-
-    function parseTerm() {
-      let result = parseFactor();
-      while (pos < clean.length && (clean[pos] === '*' || clean[pos] === '/')) {
-        const op = clean[pos++];
-        const right = parseFactor();
-        if (op === '*') {
-          result *= right;
-        } else {
-          if (right === 0) {
-            throw new Error("DivisionByZero");
-          }
-          result /= right;
-        }
-      }
-      return result;
-    }
-
-    function parseFactor() {
-      if (pos >= clean.length) throw new Error("Syntax");
-
-      let sign = 1;
-      if (clean[pos] === '+' || clean[pos] === '-') {
-        sign = clean[pos++] === '-' ? -1 : 1;
-      }
-
-      if (clean[pos] === '(') {
-        pos++;
-        const result = parseExpression();
-        if (pos >= clean.length || clean[pos] !== ')') {
-          throw new Error("Syntax"); // Unmatched paren
-        }
-        pos++;
-        return sign * result;
-      }
-
-      let startPos = pos;
-      let hasDot = false;
-      while (pos < clean.length && ((clean[pos] >= '0' && clean[pos] <= '9') || clean[pos] === '.')) {
-        if (clean[pos] === '.') {
-          if (hasDot) throw new Error("Syntax");
-          hasDot = true;
-        }
-        pos++;
-      }
-
-      if (pos === startPos) {
-        throw new Error("Syntax");
-      }
-
-      return sign * parseFloat(clean.substring(startPos, pos));
-    }
-
-    const result = parseExpression();
-    
-    if (pos < clean.length) {
-      throw new Error("Syntax");
-    }
-
-    // Spec: Handle Infinity/NaN -> Undefined
     if (!Number.isFinite(result)) {
-      return { equation: clean, answer: "Undefined" };
+      return { equation: clean, answer: 'Undefined', steps };
     }
 
-    // Round to 4 decimal places max to avoid floating point weirdness
-    const rounded = Math.round(result * 10000) / 10000;
-    return { equation: clean, answer: rounded };
-    
+    return { equation: clean, answer: round4(result), steps };
   } catch (err) {
-    if (err.message === "DivisionByZero") {
-      return { equation: clean, answer: "Undefined" };
+    if (err.message === 'DivisionByZero') {
+      return { equation: clean, answer: 'Undefined', steps: [] };
     }
-    return null; // Malformed input
+    return null;
   }
+}
+
+export function solveMath(equationStr) {
+  const res = solveMathWithSteps(equationStr);
+  if (!res) return null;
+  return { equation: res.equation, answer: res.answer };
 }

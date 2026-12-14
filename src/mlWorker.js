@@ -5,20 +5,35 @@ import { classifyOperator } from './utils/operatorClassifier';
 ort.env.wasm.wasmPaths = '/';
 ort.env.wasm.numThreads = 1;
 
-// --- Tunables -------------------------------------------------------------
-// mnist-8.onnx from the ONNX model zoo most likely expects plain 0-1 pixels.
-// If digits come out worse, flip this to true to use the PyTorch-style
-// (x - 0.1307) / 0.3081 normalization instead.
-const USE_TORCH_NORMALIZATION = false;
-
-// Digits below this softmax confidence are dropped instead of guessed.
-const MIN_DIGIT_CONFIDENCE = 0.5;
-// --------------------------------------------------------------------------
-
+const MNIST_CONFIDENCE_THRESHOLD = 0.45;
+const MAX_CLUSTER_CACHE = 256;
 let session = null;
-let initPromise = null;
 
-async function doInit() {
+// Reusable offscreen canvases to avoid per-digit allocation overhead
+let workCanvas = null;
+let workCtx = null;
+let shiftCanvas = null;
+let shiftCtx = null;
+
+// Memoized classification cache keyed by cluster stroke IDs + point counts + scale
+const clusterCache = new Map();
+
+function getClusterCacheKey(cluster) {
+  const sig = cluster.strokes
+    .map((s) => {
+      const pts = s.points || [];
+      const first = pts[0] ? `${Math.round(pts[0].x)},${Math.round(pts[0].y)}` : '0';
+      const last = pts[pts.length - 1]
+        ? `${Math.round(pts[pts.length - 1].x)},${Math.round(pts[pts.length - 1].y)}`
+        : '0';
+      return `${s.id ?? 'x'}:${pts.length}:${first}:${last}`;
+    })
+    .join(';');
+  const b = cluster.bounds;
+  return `${sig}|${Math.round(b.minX)},${Math.round(b.minY)},${Math.round(b.width)},${Math.round(b.height)}|${Math.round(cluster.scale || 0)}`;
+}
+
+async function initModel() {
   if (session) return;
   self.postMessage({ type: 'progress', data: { progress: 10, status: 'loading' } });
 
@@ -29,7 +44,6 @@ async function doInit() {
     self.postMessage({ type: 'ready' });
   } catch (err) {
     console.error('Failed to load ONNX model:', err);
-    initPromise = null; // allow a retry on the next load/predict
     self.postMessage({
       type: 'progress',
       data: { progress: -1, status: 'error', message: err.message },
@@ -37,9 +51,37 @@ async function doInit() {
   }
 }
 
-// Cache the promise so concurrent load/predict messages share one init
-function initModel() {
-  return (initPromise ??= doInit());
+function softmax(logits) {
+  let maxLogit = -Infinity;
+  for (let i = 0; i < logits.length; i++) {
+    if (logits[i] > maxLogit) maxLogit = logits[i];
+  }
+  const exps = new Float32Array(logits.length);
+  let sum = 0;
+  for (let i = 0; i < logits.length; i++) {
+    const e = Math.exp(logits[i] - maxLogit);
+    exps[i] = e;
+    sum += e;
+  }
+  let bestIdx = 0;
+  let bestProb = 0;
+  for (let i = 0; i < exps.length; i++) {
+    const p = exps[i] / sum;
+    if (p > bestProb) {
+      bestProb = p;
+      bestIdx = i;
+    }
+  }
+  return { bestIdx, bestProb };
+}
+
+function ensureCanvases() {
+  if (!workCanvas) {
+    workCanvas = new OffscreenCanvas(28, 28);
+    workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+    shiftCanvas = new OffscreenCanvas(28, 28);
+    shiftCtx = shiftCanvas.getContext('2d', { willReadFrequently: true });
+  }
 }
 
 /**
@@ -47,18 +89,16 @@ function initModel() {
  * pixel center-of-mass (matching standard MNIST normalization).
  */
 function renderToMnistTensor(cluster) {
+  ensureCanvases();
   const { strokes, bounds } = cluster;
 
-  const canvas = new OffscreenCanvas(28, 28);
-  const ctx = canvas.getContext('2d');
+  workCtx.fillStyle = 'black';
+  workCtx.fillRect(0, 0, 28, 28);
 
-  ctx.fillStyle = 'black';
-  ctx.fillRect(0, 0, 28, 28);
-
-  ctx.strokeStyle = 'white';
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 2.2;
+  workCtx.strokeStyle = 'white';
+  workCtx.lineCap = 'round';
+  workCtx.lineJoin = 'round';
+  workCtx.lineWidth = 2.2;
 
   const targetSize = 20;
   const w = bounds.width;
@@ -70,24 +110,24 @@ function renderToMnistTensor(cluster) {
 
   for (const s of strokes) {
     if (!s.points || s.points.length === 0) continue;
-    ctx.beginPath();
+    workCtx.beginPath();
     if (s.points.length === 1) {
       const px = (s.points[0].x - cx) * scale + 14;
       const py = (s.points[0].y - cy) * scale + 14;
-      ctx.arc(px, py, 1.1, 0, Math.PI * 2);
-      ctx.fillStyle = 'white';
-      ctx.fill();
+      workCtx.arc(px, py, 1.1, 0, Math.PI * 2);
+      workCtx.fillStyle = 'white';
+      workCtx.fill();
       continue;
     }
-    ctx.moveTo((s.points[0].x - cx) * scale + 14, (s.points[0].y - cy) * scale + 14);
+    workCtx.moveTo((s.points[0].x - cx) * scale + 14, (s.points[0].y - cy) * scale + 14);
     for (let i = 1; i < s.points.length; i++) {
-      ctx.lineTo((s.points[i].x - cx) * scale + 14, (s.points[i].y - cy) * scale + 14);
+      workCtx.lineTo((s.points[i].x - cx) * scale + 14, (s.points[i].y - cy) * scale + 14);
     }
-    ctx.stroke();
+    workCtx.stroke();
   }
 
   // Compute center of mass and shift to (14, 14)
-  const raw = ctx.getImageData(0, 0, 28, 28).data;
+  const raw = workCtx.getImageData(0, 0, 28, 28).data;
   let totalMass = 0;
   let sumX = 0;
   let sumY = 0;
@@ -107,52 +147,58 @@ function renderToMnistTensor(cluster) {
     const shiftX = Math.round(14 - sumX / totalMass);
     const shiftY = Math.round(14 - sumY / totalMass);
     if (shiftX !== 0 || shiftY !== 0) {
-      const shiftedCanvas = new OffscreenCanvas(28, 28);
-      const sCtx = shiftedCanvas.getContext('2d');
-      sCtx.fillStyle = 'black';
-      sCtx.fillRect(0, 0, 28, 28);
-      sCtx.drawImage(canvas, shiftX, shiftY);
-      imageData = sCtx.getImageData(0, 0, 28, 28).data;
+      shiftCtx.fillStyle = 'black';
+      shiftCtx.fillRect(0, 0, 28, 28);
+      shiftCtx.drawImage(workCanvas, shiftX, shiftY);
+      imageData = shiftCtx.getImageData(0, 0, 28, 28).data;
     }
   }
 
   const float32Data = new Float32Array(28 * 28);
   for (let i = 0; i < 28 * 28; i++) {
     const pixel = imageData[i * 4] / 255.0;
-    float32Data[i] = USE_TORCH_NORMALIZATION ? (pixel - 0.1307) / 0.3081 : pixel;
+    float32Data[i] = (pixel - 0.1307) / 0.3081;
   }
 
   return float32Data;
 }
 
-/**
- * Runs MNIST on a cluster. Returns the digit as a string, or null if the
- * model's softmax confidence is below MIN_DIGIT_CONFIDENCE.
- */
-async function classifyDigit(cluster) {
-  const tensorData = renderToMnistTensor(cluster);
-  const tensor = new ort.Tensor('float32', tensorData, [1, 1, 28, 28]);
-  const results = await session.run({ [session.inputNames[0]]: tensor });
-  const outputData = results[session.outputNames[0]].data;
+async function classifyCluster(cluster, useCache = true) {
+  const key = useCache ? getClusterCacheKey(cluster) : null;
+  if (key && clusterCache.has(key)) {
+    return clusterCache.get(key);
+  }
 
-  let maxIndex = 0;
-  let maxVal = outputData[0];
-  for (let i = 1; i < outputData.length; i++) {
-    if (outputData[i] > maxVal) {
-      maxVal = outputData[i];
-      maxIndex = i;
+  const op = classifyOperator(cluster);
+  if (op) {
+    const res = { symbol: op, kind: 'operator', confidence: 1.0 };
+    if (key) {
+      if (clusterCache.size >= MAX_CLUSTER_CACHE) clusterCache.clear();
+      clusterCache.set(key, res);
     }
+    return res;
   }
 
-  // mnist-8 outputs raw scores, so apply softmax. exp(max - max) = 1,
-  // so the top class's probability is 1 / sum.
-  let sum = 0;
-  for (let i = 0; i < outputData.length; i++) {
-    sum += Math.exp(outputData[i] - maxVal);
-  }
-  const confidence = 1 / sum;
+  if (session) {
+    const tensorData = renderToMnistTensor(cluster);
+    const tensor = new ort.Tensor('float32', tensorData, [1, 1, 28, 28]);
+    const results = await session.run({ [session.inputNames[0]]: tensor });
+    const outputData = results[session.outputNames[0]].data;
+    const { bestIdx, bestProb } = softmax(outputData);
 
-  return confidence >= MIN_DIGIT_CONFIDENCE ? maxIndex.toString() : null;
+    const res =
+      bestProb < MNIST_CONFIDENCE_THRESHOLD
+        ? { symbol: '?', kind: 'rejected', confidence: bestProb }
+        : { symbol: bestIdx.toString(), kind: 'digit', confidence: bestProb };
+
+    if (key) {
+      if (clusterCache.size >= MAX_CLUSTER_CACHE) clusterCache.clear();
+      clusterCache.set(key, res);
+    }
+    return res;
+  }
+
+  return { symbol: '?', kind: 'rejected', confidence: 0 };
 }
 
 function collectStrokeIds(clusters) {
@@ -180,38 +226,59 @@ self.addEventListener('message', async (e) => {
     return;
   }
 
+  if (e.data.type === 'evaluate') {
+    const { samples = [], id } = e.data;
+    if (!session) await initModel();
+    const predictions = [];
+    for (const sample of samples) {
+      const res = await classifyCluster(sample.cluster, false);
+      predictions.push({
+        label: sample.label,
+        predicted: res.symbol,
+        kind: res.kind,
+        confidence: res.confidence,
+      });
+    }
+    self.postMessage({ type: 'eval_result', id, predictions });
+    return;
+  }
+
   if (e.data.type === 'predict') {
     const { strokes, id } = e.data;
 
-    await initModel();
+    if (!session) {
+      await initModel();
+    }
 
     try {
-      // 1. 2D character clustering
+      const t0 = performance.now();
       const clusters = segmentStrokes(strokes);
-
-      // 2. Group into lines and split side-by-side equations
       const rawGroups = groupClustersIntoLines(clusters);
+      const t1 = performance.now();
 
-      // 3. Classify each cluster and split if `=` appears mid-group
       const equations = [];
+      const debugClusters = [];
 
       for (const group of rawGroups) {
         let currentStr = '';
         let currentClusters = [];
 
         for (const cluster of group) {
-          let symbol = classifyOperator(cluster);
+          const { symbol, kind, confidence } = await classifyCluster(cluster, true);
 
-          if (!symbol && session) {
-            symbol = await classifyDigit(cluster);
-          }
+          debugClusters.push({
+            bounds: cluster.bounds,
+            symbol,
+            kind,
+            confidence,
+            cluster,
+          });
 
-          if (!symbol) continue;
+          if (kind === 'rejected') continue;
 
           currentStr += symbol;
           currentClusters.push(cluster);
 
-          // If `=` ends an equation, finalize it so any subsequent expression starts fresh
           if (symbol === '=' && currentClusters.length > 0) {
             equations.push({
               equation: currentStr,
@@ -231,11 +298,28 @@ self.addEventListener('message', async (e) => {
           });
         }
       }
+      const t2 = performance.now();
 
-      self.postMessage({ type: 'result', id, equations });
+      self.postMessage({
+        type: 'result',
+        id,
+        equations,
+        debugClusters,
+        timing: {
+          segmentMs: Number((t1 - t0).toFixed(2)),
+          classifyMs: Number((t2 - t1).toFixed(2)),
+          totalMs: Number((t2 - t0).toFixed(2)),
+        },
+      });
     } catch (err) {
       console.error('ML Worker Error:', err);
-      self.postMessage({ type: 'result', id, equations: [] });
+      self.postMessage({
+        type: 'result',
+        id,
+        equations: [],
+        debugClusters: [],
+        timing: { segmentMs: 0, classifyMs: 0, totalMs: 0 },
+      });
     }
   }
 });

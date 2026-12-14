@@ -95,17 +95,38 @@ export function classifyOperator(cluster) {
     }
 
     // Slash (/): straight diagonal leaning right (either drawing direction).
-    // The width check separates it from a plain vertical "1".
-    // A slanted "1" can still slip through, so tune on real samples.
     if (
       isStraightLine(pts) &&
       height >= scale * 0.4 &&
-      width >= scale * 0.25 &&
+      width >= Math.max(height * 0.3, scale * 0.22) &&
       width <= height * 1.2
     ) {
       const a = pts[0];
       const z = pts[pts.length - 1];
       if ((z.x - a.x) * (z.y - a.y) < 0) return '/';
+    }
+
+    // Parentheses `(` and `)`: tall curved open arc (distinct from straight `1` and closed `0`)
+    if (
+      pts.length >= 5 &&
+      height >= scale * 0.65 &&
+      height > width * 1.7 &&
+      !isStraightLine(pts, 0.14)
+    ) {
+      const start = pts[0];
+      const end = pts[pts.length - 1];
+      const verticalSpan = Math.abs(end.y - start.y);
+      const horizontalEndDrift = Math.abs(end.x - start.x);
+      if (verticalSpan >= height * 0.7 && horizontalEndDrift <= width * 0.65) {
+        const yLow = bounds.minY + height * 0.35;
+        const yHigh = bounds.minY + height * 0.65;
+        const midPts = pts.filter((p) => p.y >= yLow && p.y <= yHigh);
+        const refPts = midPts.length > 0 ? midPts : [pts[Math.floor(pts.length / 2)]];
+        const avgMidX = refPts.reduce((acc, p) => acc + p.x, 0) / refPts.length;
+        const chordMidX = (start.x + end.x) / 2;
+        if (avgMidX < chordMidX - width * 0.22) return '(';
+        if (avgMidX > chordMidX + width * 0.22) return ')';
+      }
     }
 
     return null;
@@ -137,7 +158,7 @@ export function classifyOperator(cluster) {
       const minW = Math.max(1, Math.min(b1.w, b2.w));
       const gap = Math.abs(b1.cy - b2.cy);
       // Gap limit mirrors the segmenter's stacked-symbol merge rule
-      const maxGap = Math.max(Math.max(b1.w, b2.w) * 0.8, scale * 0.9);
+      const maxGap = Math.max(Math.max(b1.w, b2.w) * 0.85, scale * 1.25);
       if (
         yOverlap <= Math.max(b1.h, b2.h) * 0.35 &&
         xOverlap >= minW * 0.35 &&

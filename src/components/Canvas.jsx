@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { isPointErased } from '../utils/equationMemory';
 import './Canvas.css';
 
 /* ─── Helpers ─────────────────────────────────────────────────────────────── */
@@ -21,12 +22,16 @@ function arrowHead(ctx, from, to, size = 10) {
 /* ─── Canvas Component ────────────────────────────────────────────────────── */
 export default function Canvas({
   backgroundStyle, activeTool, strokeColor, strokeWidth,
-  strokes, setStrokes, eraserMode, lineSubtype, shapeSubtype, camera, setCamera, workerRef, mlAnswers = [], onClearPending
+  strokes, setStrokes, eraserMode, lineSubtype, shapeSubtype, camera, setCamera, workerRef,
+  mlAnswers = [], onClearPending,
+  devMode = false, debugClusters = [], onSelectDebugCluster, exportRef, latestReqIdRef
 }) {
   const mainRef    = useRef(null);
   const offRef     = useRef(document.createElement('canvas'));
   const camRef     = useRef(camera);
   const strokesRef = useRef(strokes);
+  const clearPendingRef = useRef(onClearPending);
+  const reqIdRef   = useRef(latestReqIdRef);
   const idleTimer  = useRef(null);
 
   const [currentStroke, setCurrentStroke] = useState(null);
@@ -42,6 +47,8 @@ export default function Canvas({
 
   useEffect(() => { camRef.current = camera; }, [camera]);
   useEffect(() => { strokesRef.current = strokes; }, [strokes]);
+  useEffect(() => { clearPendingRef.current = onClearPending; }, [onClearPending]);
+  useEffect(() => { reqIdRef.current = latestReqIdRef; }, [latestReqIdRef]);
 
   /* ── toScreen helper (world → canvas CSS px) ── */
   const ts = (pt, cam) => [(pt.x - cam.x) * cam.zoom, (pt.y - cam.y) * cam.zoom];
@@ -315,6 +322,37 @@ export default function Canvas({
       ctx.restore();
     }
 
+    /* ?dev=1 Debug Cluster Overlay */
+    if (devMode && debugClusters.length > 0) {
+      const cam = camRef.current;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.font = 'bold 11px monospace';
+      for (const c of debugClusters) {
+        const x = (c.bounds.minX - cam.x) * cam.zoom;
+        const y = (c.bounds.minY - cam.y) * cam.zoom;
+        const w = Math.max(8, c.bounds.width * cam.zoom);
+        const h = Math.max(8, c.bounds.height * cam.zoom);
+        const color =
+          c.kind === 'operator' ? '#2563eb' : c.kind === 'digit' ? '#16a34a' : '#dc2626';
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(x - 3, y - 3, w + 6, h + 6);
+        ctx.setLineDash([]);
+
+        const label = `${c.symbol} ${Math.round((c.confidence ?? 1) * 100)}%`;
+        const tagW = ctx.measureText(label).width + 10;
+        const tagY = Math.max(2, y - 22);
+        ctx.fillStyle = color;
+        ctx.fillRect(x - 3, tagY, tagW, 18);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label, x + 2, tagY + 13);
+      }
+      ctx.restore();
+    }
+
     /* Area eraser lasso preview */
     if (activeTool === 'eraser' && eraserMode === 'area' && lassoRef.current.length > 1) {
       const cam = camRef.current;
@@ -344,7 +382,7 @@ export default function Canvas({
       ctx.fill();
       ctx.restore();
     }
-  }, [drawStroke, activeTool, eraserMode, mlAnswers]);
+  }, [drawStroke, activeTool, eraserMode, mlAnswers, devMode, debugClusters]);
 
   /* ─── Resize ────────────────────────────────────────────────────────────── */
   const resizeCanvas = useCallback(() => {
@@ -379,60 +417,80 @@ export default function Canvas({
   useEffect(() => { rebuildCache(); renderMain(); }, [strokes, camera, rebuildCache, renderMain]);
   useEffect(() => { curStrokeRef.current = currentStroke; renderMain(); }, [currentStroke, renderMain]);
   useEffect(() => { lassoRef.current = lassoPoints; renderMain(); }, [lassoPoints, renderMain]);
-  useEffect(() => { renderMain(); }, [mlAnswers, renderMain]);
+  useEffect(() => { renderMain(); }, [mlAnswers, debugClusters, devMode, renderMain]);
+
+  useEffect(() => {
+    if (!exportRef) return;
+    exportRef.current = () => {
+      const main = mainRef.current;
+      if (!main) return;
+      const out = document.createElement('canvas');
+      out.width = main.width;
+      out.height = main.height;
+      const octx = out.getContext('2d');
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(0, 0, out.width, out.height);
+      octx.drawImage(main, 0, 0);
+      const link = document.createElement('a');
+      link.download = `calcink-${Date.now()}.png`;
+      link.href = out.toDataURL('image/png');
+      link.click();
+    };
+  }, [exportRef]);
 
   /* ─── ML Inference Trigger ──────────────────────────────────────────────── */
   useEffect(() => {
     clearTimeout(idleTimer.current);
     if (!workerRef?.current || strokes.length === 0) {
-      onClearPending?.();
+      clearPendingRef.current?.();
       return;
     }
     idleTimer.current = setTimeout(() => {
-      // Send ALL pen strokes (old lines included). App.jsx replaces a solved
-      // line when its strokes change, so edits to old lines update in place
-      // instead of creating a new line.
-      let validStrokes = strokes
-        .filter(s => s.type === 'freehand' && s.tool === 'pen' && s.points?.length > 0)
-        .map(s => ({ ...s, points: [...s.points] }));
-      const erasers = strokes.filter(s => s.tool === 'point-eraser' || s.tool === 'area-eraser');
+      // Process erasers chronologically: an eraser only affects pen strokes drawn BEFORE it
+      const finalStrokes = [];
+      for (let idx = 0; idx < strokes.length; idx++) {
+        const s = strokes[idx];
+        if (s.type !== 'freehand' || s.tool !== 'pen' || !s.points?.length) continue;
 
-      if (erasers.length > 0) {
-        const finalStrokes = [];
-        validStrokes.forEach(vStroke => {
-          let currentSplit = [];
-          for (const p of vStroke.points) {
-            const isErased = erasers.some(eraser => {
-              const radius = eraser.tool === 'area-eraser' ? 30 : 10;
-              return eraser.points.some(
-                ep => Math.abs(p.x - ep.x) < radius && Math.abs(p.y - ep.y) < radius && Math.hypot(p.x - ep.x, p.y - ep.y) < radius
-              );
-            });
-            if (isErased) {
-              if (currentSplit.length > 0) {
-                finalStrokes.push({ ...vStroke, points: currentSplit });
-                currentSplit = [];
-              }
-            } else {
-              currentSplit.push(p);
+        const laterErasers = strokes
+          .slice(idx + 1)
+          .filter(e => e.tool === 'point-eraser' || e.tool === 'area-eraser');
+
+        if (laterErasers.length === 0) {
+          finalStrokes.push({ ...s, points: [...s.points] });
+          continue;
+        }
+
+        let currentSplit = [];
+        for (const p of s.points) {
+          const isErased = laterErasers.some(eraser => isPointErased(p, eraser));
+
+          if (isErased) {
+            if (currentSplit.length > 0) {
+              finalStrokes.push({ ...s, points: currentSplit });
+              currentSplit = [];
             }
+          } else {
+            currentSplit.push(p);
           }
-          if (currentSplit.length > 0) {
-            finalStrokes.push({ ...vStroke, points: currentSplit });
-          }
-        });
-        validStrokes = finalStrokes;
+        }
+        if (currentSplit.length > 0) {
+          finalStrokes.push({ ...s, points: currentSplit });
+        }
       }
+      const validStrokes = finalStrokes;
 
       if (validStrokes.length === 0) {
-        onClearPending?.();
+        clearPendingRef.current?.();
         return;
       }
 
+      const idRef = reqIdRef.current;
+      const reqId = idRef ? ++idRef.current : Date.now();
       workerRef.current.postMessage({ 
         type: 'predict', 
         strokes: validStrokes,
-        id: Date.now() 
+        id: reqId 
       });
     }, 600); // Trigger 600ms after user stops drawing
     return () => clearTimeout(idleTimer.current);
@@ -483,11 +541,45 @@ export default function Canvas({
 
     // Area eraser: start lasso
     if (activeTool === 'eraser' && eraserMode === 'area') {
-      setIsDrawing(true);
+      if (devMode && debugClusters.length > 0 && onSelectDebugCluster) {
+      const rect = mainRef.current.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const cam = camRef.current;
+      const hit = debugClusters.find((c) => {
+        const bx = (c.bounds.minX - cam.x) * cam.zoom - 3;
+        const by = Math.max(2, (c.bounds.minY - cam.y) * cam.zoom - 22);
+        const bw = Math.max(60, c.bounds.width * cam.zoom + 6);
+        return sx >= bx && sx <= bx + bw && sy >= by && sy <= by + 20;
+      });
+      if (hit) {
+        onSelectDebugCluster(hit);
+        return;
+      }
+    }
+
+    setIsDrawing(true);
       const p = toWorld(e.clientX, e.clientY);
       lassoRef.current = [p];
       setLassoPoints([p]);
       return;
+    }
+
+    if (devMode && debugClusters.length > 0 && onSelectDebugCluster) {
+      const rect = mainRef.current.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const cam = camRef.current;
+      const hit = debugClusters.find((c) => {
+        const bx = (c.bounds.minX - cam.x) * cam.zoom - 3;
+        const by = Math.max(2, (c.bounds.minY - cam.y) * cam.zoom - 22);
+        const bw = Math.max(60, c.bounds.width * cam.zoom + 6);
+        return sx >= bx && sx <= bx + bw && sy >= by && sy <= by + 20;
+      });
+      if (hit) {
+        onSelectDebugCluster(hit);
+        return;
+      }
     }
 
     setIsDrawing(true);

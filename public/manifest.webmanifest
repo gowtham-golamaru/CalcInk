@@ -1,0 +1,15 @@
+{
+  "name": "CalcInk — Offline Handwritten Math Solver",
+  "short_name": "CalcInk",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#111827",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

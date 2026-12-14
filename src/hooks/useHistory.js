@@ -1,53 +1,84 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 
+const STORAGE_KEY = 'calcink_strokes';
+
 export default function useHistory(initialStrokes = []) {
-  // Use a single state object to avoid race conditions between history and index
-  const [state, setState] = useState({
-    history: [initialStrokes],
-    index: 0
+  const [state, setState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return { history: [parsed], index: 0 };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { history: [initialStrokes], index: 0 };
   });
-  
+
   const debounceRef = useRef(null);
 
-  // Clear any legacy persisted strokes on mount so refresh always starts clean
+  // Debounced localStorage save
   useEffect(() => {
-    try {
-      localStorage.removeItem('calcink_strokes');
-    } catch (e) {}
-  }, []);
+    const current = state.history[state.index];
+    if (!current) return;
+    clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      try {
+        if (current.length === 0) {
+          localStorage.removeItem(STORAGE_KEY);
+        } else {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }, 300);
+    return () => clearTimeout(debounceRef.current);
+  }, [state]);
 
   const addAction = useCallback((newStrokesOrUpdater) => {
-    setState(prev => {
+    setState((prev) => {
       const currentStrokes = prev.history[prev.index];
-      let newStrokes = typeof newStrokesOrUpdater === 'function' 
-        ? newStrokesOrUpdater(currentStrokes) 
-        : newStrokesOrUpdater;
-        
+      const newStrokes =
+        typeof newStrokesOrUpdater === 'function'
+          ? newStrokesOrUpdater(currentStrokes)
+          : newStrokesOrUpdater;
+
       if (!Array.isArray(newStrokes)) return prev;
-      
+
       const slice = prev.history.slice(0, prev.index + 1);
       return {
         history: [...slice, newStrokes],
-        index: prev.index + 1
+        index: prev.index + 1,
       };
     });
   }, []);
 
   const undo = useCallback(() => {
-    setState(prev => ({
+    setState((prev) => ({
       ...prev,
-      index: Math.max(0, prev.index - 1)
-    }));
-  }, []);
-  
-  const redo = useCallback(() => {
-    setState(prev => ({
-      ...prev,
-      index: Math.min(prev.history.length - 1, prev.index + 1)
+      index: Math.max(0, prev.index - 1),
     }));
   }, []);
 
-  const clear = useCallback(() => addAction([]), [addAction]);
+  const redo = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      index: Math.min(prev.history.length - 1, prev.index + 1),
+    }));
+  }, []);
+
+  const clear = useCallback(() => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    addAction([]);
+  }, [addAction]);
 
   return {
     strokes: state.history[state.index] || [],
