@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { isPointErased } from '../utils/equationMemory';
+import { isPointErased, getStrokeBoundsWithPad, boundsOverlap } from '../utils/equationMemory';
 import './Canvas.css';
 
 // Geometry helpers
@@ -445,15 +445,26 @@ export default function Canvas({
       return;
     }
     idleTimer.current = setTimeout(() => {
+      // Precompute eraser bounding boxes so non-overlapping strokes skip point tests in O(1)
+      const erasers = [];
+      for (let idx = 0; idx < strokes.length; idx++) {
+        const e = strokes[idx];
+        if (e.tool === 'point-eraser' || e.tool === 'area-eraser') {
+          const pad = e.tool === 'area-eraser' ? 12 : Math.max(10, (e.width || 10) / 2);
+          erasers.push({ eraser: e, idx, bounds: getStrokeBoundsWithPad(e.points || [], pad) });
+        }
+      }
+
       // Process erasers chronologically: an eraser only affects pen strokes drawn BEFORE it
       const finalStrokes = [];
       for (let idx = 0; idx < strokes.length; idx++) {
         const s = strokes[idx];
         if (s.type !== 'freehand' || s.tool !== 'pen' || !s.points?.length) continue;
 
-        const laterErasers = strokes
-          .slice(idx + 1)
-          .filter(e => e.tool === 'point-eraser' || e.tool === 'area-eraser');
+        const strokeBounds = erasers.length > 0 ? getStrokeBoundsWithPad(s.points, 0) : null;
+        const laterErasers = erasers.filter(
+          (e) => e.idx > idx && boundsOverlap(strokeBounds, e.bounds)
+        );
 
         if (laterErasers.length === 0) {
           finalStrokes.push({ ...s, points: [...s.points] });
@@ -462,7 +473,7 @@ export default function Canvas({
 
         let currentSplit = [];
         for (const p of s.points) {
-          const isErased = laterErasers.some(eraser => isPointErased(p, eraser));
+          const isErased = laterErasers.some(({ eraser }) => isPointErased(p, eraser));
 
           if (isErased) {
             if (currentSplit.length > 0) {

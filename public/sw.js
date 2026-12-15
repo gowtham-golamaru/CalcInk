@@ -1,12 +1,12 @@
-const CACHE_NAME = 'calcink-v1';
+const CACHE_NAME = 'calcink-v2';
+// Precache only the lightweight app shell + 26KB ONNX model;
+// the active ~10MB WASM runtime is cached on first fetch so we never download unused WASM variants.
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/favicon.svg',
   '/manifest.webmanifest',
   '/models/mnist-8.onnx',
-  '/ort-wasm-simd.wasm',
-  '/ort-wasm.wasm',
 ];
 
 self.addEventListener('install', (event) => {

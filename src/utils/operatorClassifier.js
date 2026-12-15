@@ -89,8 +89,8 @@ export function classifyOperator(cluster) {
       return '.';
     }
 
-    // Minus (-): straight, wide horizontal bar
-    if (width > Math.max(height * 2.2, scale * 0.28) && height <= scale * 0.35 && isStraightLine(pts)) {
+    // Minus (-): straight, wide horizontal bar (allows slight tilt)
+    if (width > Math.max(height * 1.85, scale * 0.28) && height <= scale * 0.38 && isStraightLine(pts)) {
       return '-';
     }
 
@@ -106,10 +106,11 @@ export function classifyOperator(cluster) {
       if ((z.x - a.x) * (z.y - a.y) < 0) return '/';
     }
 
-    // Parentheses `(` and `)`: tall curved open arc (distinct from straight `1` and closed `0`)
+    // Parentheses `(` and `)`: tall curved open arc (width floor guards against wobbly `1`s)
     if (
       pts.length >= 5 &&
       height >= scale * 0.65 &&
+      width >= scale * 0.16 &&
       height > width * 1.7 &&
       !isStraightLine(pts, 0.14)
     ) {
@@ -178,16 +179,17 @@ export function classifyOperator(cluster) {
       return null;
     }
 
-    // Multiply (×): two diagonal strokes with opposite slopes crossing near center
-    const isDiag1 = !isHoriz1 && !isVert1 && b1.w >= scale * 0.2 && b1.h >= scale * 0.2;
-    const isDiag2 = !isHoriz2 && !isVert2 && b2.w >= scale * 0.2 && b2.h >= scale * 0.2;
-    if (isDiag1 && isDiag2 && crossesNearCenter(s1, s2)) {
-      const p1a = s1.points[0];
-      const p1b = s1.points[s1.points.length - 1];
-      const p2a = s2.points[0];
-      const p2b = s2.points[s2.points.length - 1];
-      const slope1 = (p1b.y - p1a.y) / ((p1b.x - p1a.x) || 1e-5);
-      const slope2 = (p2b.y - p2a.y) / ((p2b.x - p2a.x) || 1e-5);
+    // Multiply (×): two straight angled strokes with opposite slopes crossing near center
+    const p1a = s1.points[0];
+    const p1b = s1.points[s1.points.length - 1];
+    const p2a = s2.points[0];
+    const p2b = s2.points[s2.points.length - 1];
+    const minDiagSpan = scale * 0.14;
+    const isAngled1 = Math.abs(p1b.x - p1a.x) >= minDiagSpan && Math.abs(p1b.y - p1a.y) >= minDiagSpan;
+    const isAngled2 = Math.abs(p2b.x - p2a.x) >= minDiagSpan && Math.abs(p2b.y - p2a.y) >= minDiagSpan;
+    if (isAngled1 && isAngled2 && crossesNearCenter(s1, s2)) {
+      const slope1 = (p1b.y - p1a.y) / (p1b.x - p1a.x);
+      const slope2 = (p2b.y - p2a.y) / (p2b.x - p2a.x);
       if (slope1 * slope2 < 0) {
         return '*';
       }

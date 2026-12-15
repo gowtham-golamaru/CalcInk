@@ -81,6 +81,21 @@ function isPointInPolygon(p, polygon) {
   return inside;
 }
 
+export function getStrokeBoundsWithPad(points, pad = 0) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+}
+
+export function boundsOverlap(a, b) {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+}
+
 export function isPointErased(p, eraser) {
   const eps = eraser.points || [];
   if (eps.length === 0) return false;
@@ -114,10 +129,14 @@ export function evictInvalidatedMemory(prevMemory, strokes) {
   if (!prevMemory || prevMemory.length === 0) return prevMemory;
 
   const activePenStrokes = new Map();
+  const eraserEntries = [];
   for (let idx = 0; idx < strokes.length; idx++) {
     const s = strokes[idx];
     if (s.type === 'freehand' && s.tool === 'pen') {
-      activePenStrokes.set(s.id, { stroke: s, idx });
+      activePenStrokes.set(s.id, { stroke: s, idx, bounds: getStrokeBoundsWithPad(s.points, 0) });
+    } else if (s.tool === 'point-eraser' || s.tool === 'area-eraser') {
+      const pad = s.tool === 'area-eraser' ? 12 : Math.max(10, (s.width || 10) / 2);
+      eraserEntries.push({ eraser: s, idx, bounds: getStrokeBoundsWithPad(s.points || [], pad) });
     }
   }
 
@@ -128,11 +147,11 @@ export function evictInvalidatedMemory(prevMemory, strokes) {
     for (const sid of entry.strokeIds) {
       const info = activePenStrokes.get(sid);
       if (!info) return false;
-      const laterErasers = strokes
-        .slice(info.idx + 1)
-        .filter((e) => e.tool === 'point-eraser' || e.tool === 'area-eraser');
+      const laterErasers = eraserEntries.filter(
+        (e) => e.idx > info.idx && boundsOverlap(info.bounds, e.bounds)
+      );
       if (laterErasers.length > 0) {
-        const touchedByEraser = laterErasers.some((eraser) =>
+        const touchedByEraser = laterErasers.some(({ eraser }) =>
           info.stroke.points.some((p) => isPointErased(p, eraser))
         );
         if (touchedByEraser) return false;

@@ -99,6 +99,24 @@ describe('operatorClassifier', () => {
     expect(classifyOperator(makeCluster([makeDot(10, 10, 0)]))).toBe('.');
     expect(classifyOperator(makeCluster([makeArc(30, 30, 16, 28, -Math.PI * 0.65, -Math.PI * 1.35)]))).toBe('(');
     expect(classifyOperator(makeCluster([makeArc(30, 30, 16, 28, -Math.PI * 0.35, Math.PI * 0.35)]))).toBe(')');
+    // Slightly tilted `-` and slightly tall `x` still classify cleanly
+    expect(classifyOperator(makeCluster([makeLine(0, 20, 45, 36)]))).toBe('-');
+    expect(classifyOperator(makeCluster([makeLine(0, 0, 22, 42), makeLine(22, 0, 0, 42)]))).toBe('*');
+
+    // Narrow wobbly `1` must stay null (not misclassified as `(`)
+    const wobblyOne = {
+      id: 3,
+      type: 'freehand',
+      tool: 'pen',
+      points: [
+        { x: 20, y: 0 },
+        { x: 18, y: 15 },
+        { x: 16, y: 30 },
+        { x: 18, y: 45 },
+        { x: 20, y: 60 },
+      ],
+    };
+    expect(classifyOperator(makeCluster([wobblyOne]))).toBeNull();
   });
 
   it('returns null for digit-like shapes (1, 7, 4, 5) so MNIST classifies them', () => {

@@ -83,7 +83,7 @@ function ShapesIcon({ size = 17 }) {
 }
 
 export default function Toolbar({
-  onClear, onExportPng, undo, redo, canUndo, canRedo,
+  onClear, canClear, onExportPng, undo, redo, canUndo, canRedo,
   backgroundStyle, setBackgroundStyle,
   activeTool, setActiveTool,
   strokeColor, setStrokeColor,
@@ -247,7 +247,7 @@ export default function Toolbar({
             <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)"><Undo size={18}/></button>
             <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)"><Redo size={18}/></button>
             <button className="icon-btn" onClick={onExportPng} title="Export PNG"><Download size={18}/></button>
-            <button className="icon-btn danger" onClick={onClear} disabled={!canUndo} title="Clear All"><Trash2 size={18}/></button>
+            <button className="icon-btn danger" onClick={onClear} disabled={!canClear} title="Clear All"><Trash2 size={18}/></button>
           </div>
         </div>
       )}

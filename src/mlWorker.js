@@ -4,16 +4,18 @@ import { classifyOperator } from './utils/operatorClassifier';
 
 ort.env.wasm.wasmPaths = '/';
 ort.env.wasm.numThreads = 1;
+ort.env.wasm.simd = true;
 
 const MNIST_CONFIDENCE_THRESHOLD = 0.45;
 const MAX_CLUSTER_CACHE = 256;
 let session = null;
 
-// Reusable offscreen canvases to avoid per-digit allocation overhead
+// Reusable offscreen canvases and tensor buffer to avoid per-digit allocation
 let workCanvas = null;
 let workCtx = null;
 let shiftCanvas = null;
 let shiftCtx = null;
+const reusableTensorData = new Float32Array(28 * 28);
 
 // Memoized classification cache keyed by cluster stroke IDs + point counts + scale
 const clusterCache = new Map();
@@ -154,13 +156,27 @@ function renderToMnistTensor(cluster) {
     }
   }
 
-  const float32Data = new Float32Array(28 * 28);
   for (let i = 0; i < 28 * 28; i++) {
     const pixel = imageData[i * 4] / 255.0;
-    float32Data[i] = (pixel - 0.1307) / 0.3081;
+    reusableTensorData[i] = (pixel - 0.1307) / 0.3081;
   }
 
-  return float32Data;
+  return reusableTensorData;
+}
+
+async function classifyDigitWithMnist(cluster) {
+  if (!session) {
+    return { symbol: '?', kind: 'rejected', confidence: 0 };
+  }
+  const tensorData = renderToMnistTensor(cluster);
+  const tensor = new ort.Tensor('float32', tensorData, [1, 1, 28, 28]);
+  const results = await session.run({ [session.inputNames[0]]: tensor });
+  const outputData = results[session.outputNames[0]].data;
+  const { bestIdx, bestProb } = softmax(outputData);
+
+  return bestProb < MNIST_CONFIDENCE_THRESHOLD
+    ? { symbol: '?', kind: 'rejected', confidence: bestProb }
+    : { symbol: bestIdx.toString(), kind: 'digit', confidence: bestProb };
 }
 
 async function classifyCluster(cluster, useCache = true) {
@@ -179,26 +195,12 @@ async function classifyCluster(cluster, useCache = true) {
     return res;
   }
 
-  if (session) {
-    const tensorData = renderToMnistTensor(cluster);
-    const tensor = new ort.Tensor('float32', tensorData, [1, 1, 28, 28]);
-    const results = await session.run({ [session.inputNames[0]]: tensor });
-    const outputData = results[session.outputNames[0]].data;
-    const { bestIdx, bestProb } = softmax(outputData);
-
-    const res =
-      bestProb < MNIST_CONFIDENCE_THRESHOLD
-        ? { symbol: '?', kind: 'rejected', confidence: bestProb }
-        : { symbol: bestIdx.toString(), kind: 'digit', confidence: bestProb };
-
-    if (key) {
-      if (clusterCache.size >= MAX_CLUSTER_CACHE) clusterCache.clear();
-      clusterCache.set(key, res);
-    }
-    return res;
+  const res = await classifyDigitWithMnist(cluster);
+  if (key) {
+    if (clusterCache.size >= MAX_CLUSTER_CACHE) clusterCache.clear();
+    clusterCache.set(key, res);
   }
-
-  return { symbol: '?', kind: 'rejected', confidence: 0 };
+  return res;
 }
 
 function collectStrokeIds(clusters) {
@@ -264,7 +266,18 @@ self.addEventListener('message', async (e) => {
         let currentClusters = [];
 
         for (const cluster of group) {
-          const { symbol, kind, confidence } = await classifyCluster(cluster, true);
+          let { symbol, kind, confidence } = await classifyCluster(cluster, true);
+
+          // Syntactic disambiguation: '/' cannot open an expression or follow another operator,
+          // so re-evaluate as a digit via MNIST (typically a slanted '1').
+          if (symbol === '/' && cluster.strokes.length === 1 && (currentStr === '' || /[+\-*/(]$/.test(currentStr))) {
+            const fallback = await classifyDigitWithMnist(cluster);
+            if (fallback.kind === 'digit') {
+              symbol = fallback.symbol;
+              kind = fallback.kind;
+              confidence = fallback.confidence;
+            }
+          }
 
           debugClusters.push({
             bounds: cluster.bounds,

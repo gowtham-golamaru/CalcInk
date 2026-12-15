@@ -110,8 +110,22 @@ function App() {
       }
     };
 
-    workerRef.current.postMessage({ type: 'load' });
-    return () => workerRef.current?.terminate();
+    // Defer heavy WASM model initialization until after first paint
+    const scheduleLoad = window.requestIdleCallback
+      ? (cb) => window.requestIdleCallback(cb, { timeout: 300 })
+      : (cb) => window.setTimeout(cb, 120);
+    const cancelLoad = window.cancelIdleCallback
+      ? (id) => window.cancelIdleCallback(id)
+      : (id) => window.clearTimeout(id);
+
+    const loadTaskId = scheduleLoad(() => {
+      workerRef.current?.postMessage({ type: 'load' });
+    });
+
+    return () => {
+      cancelLoad(loadTaskId);
+      workerRef.current?.terminate();
+    };
   }, []);
 
   // Evict solved equations from memory if their strokes were undone, cleared, or erased
@@ -202,6 +216,7 @@ function App() {
     <div className="app-wrapper flex-row">
       <Toolbar
         onClear={clear}
+        canClear={strokes.length > 0}
         onExportPng={() => exportRef.current?.()}
         undo={undo}
         redo={redo}
