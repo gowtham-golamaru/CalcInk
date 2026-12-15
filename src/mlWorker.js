@@ -1,6 +1,7 @@
 import * as ort from 'onnxruntime-web';
 import { segmentStrokes, groupClustersIntoLines } from './utils/strokeSegmenter';
 import { classifyOperator } from './utils/operatorClassifier';
+import { clipErasedStrokes } from './utils/equationMemory';
 
 ort.env.wasm.wasmPaths = '/';
 ort.env.wasm.numThreads = 1;
@@ -254,7 +255,8 @@ self.addEventListener('message', async (e) => {
 
     try {
       const t0 = performance.now();
-      const clusters = segmentStrokes(strokes);
+      const validStrokes = clipErasedStrokes(strokes);
+      const clusters = segmentStrokes(validStrokes);
       const rawGroups = groupClustersIntoLines(clusters);
       const t1 = performance.now();
 

@@ -163,6 +163,62 @@ export function evictInvalidatedMemory(prevMemory, strokes) {
   return filtered.length === prevMemory.length ? prevMemory : filtered;
 }
 
+/**
+ * Chronologically clips pen strokes against any erasers drawn after them.
+ * Runs inside the Web Worker so the main Canvas thread does zero geometry work.
+ */
+export function clipErasedStrokes(strokes) {
+  if (!strokes || strokes.length === 0) return [];
+
+  const erasers = [];
+  for (let idx = 0; idx < strokes.length; idx++) {
+    const e = strokes[idx];
+    if (e.tool === 'point-eraser' || e.tool === 'area-eraser') {
+      const pad = e.tool === 'area-eraser' ? 12 : Math.max(10, (e.width || 10) / 2);
+      erasers.push({ eraser: e, idx, bounds: getStrokeBoundsWithPad(e.points || [], pad) });
+    }
+  }
+
+  const finalStrokes = [];
+  for (let idx = 0; idx < strokes.length; idx++) {
+    const s = strokes[idx];
+    if (s.type !== 'freehand' || s.tool !== 'pen' || !s.points?.length) continue;
+
+    if (erasers.length === 0) {
+      finalStrokes.push({ ...s, points: [...s.points] });
+      continue;
+    }
+
+    const strokeBounds = getStrokeBoundsWithPad(s.points, 0);
+    const laterErasers = erasers.filter(
+      (e) => e.idx > idx && boundsOverlap(strokeBounds, e.bounds)
+    );
+
+    if (laterErasers.length === 0) {
+      finalStrokes.push({ ...s, points: [...s.points] });
+      continue;
+    }
+
+    let currentSplit = [];
+    for (const p of s.points) {
+      const erased = laterErasers.some(({ eraser }) => isPointErased(p, eraser));
+      if (erased) {
+        if (currentSplit.length > 0) {
+          finalStrokes.push({ ...s, points: currentSplit });
+          currentSplit = [];
+        }
+      } else {
+        currentSplit.push(p);
+      }
+    }
+    if (currentSplit.length > 0) {
+      finalStrokes.push({ ...s, points: currentSplit });
+    }
+  }
+
+  return finalStrokes;
+}
+
 /*
  * Applies a user's manual text correction to a cached solved equation while
  * preserving its `source` and `strokeIds` so worker updates keep the fix
