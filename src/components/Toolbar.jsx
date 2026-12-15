@@ -93,6 +93,7 @@ export default function Toolbar({
   shapeSubtype, setShapeSubtype,
   camera, setCamera,
   isSidebarOpen, setIsSidebarOpen,
+  devMode = false, onToggleDevMode,
 }) {
   const config = TOOL_CONFIG[activeTool] ?? DEFAULT_CONFIG;
 
@@ -248,6 +249,25 @@ export default function Toolbar({
             <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)"><Redo size={18}/></button>
             <button className="icon-btn" onClick={onExportPng} title="Export PNG"><Download size={18}/></button>
             <button className="icon-btn danger" onClick={onClear} disabled={!canClear} title="Clear All"><Trash2 size={18}/></button>
+            <button
+              type="button"
+              onClick={onToggleDevMode}
+              title="Toggle Dev / Eval Overlay (?dev=1)"
+              style={{
+                marginLeft: 'auto',
+                padding: '4px 9px',
+                borderRadius: '6px',
+                border: `1px solid ${devMode ? '#4f46e5' : '#e5e7eb'}`,
+                background: devMode ? '#eef2ff' : '#f9fafb',
+                color: devMode ? '#4f46e5' : '#6b7280',
+                fontFamily: 'monospace',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              DEV
+            </button>
           </div>
         </div>
       )}

@@ -24,7 +24,21 @@ function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [camera, setCamera] = useState({ x: 0, y: 0, zoom: 1 });
 
-  const devMode = useMemo(() => new URLSearchParams(window.location.search).get('dev') === '1', []);
+  const [devMode, setDevMode] = useState(
+    () => new URLSearchParams(window.location.search).get('dev') === '1'
+  );
+
+  const toggleDevMode = () => {
+    setDevMode((prev) => {
+      const next = !prev;
+      const url = new URL(window.location.href);
+      if (next) url.searchParams.set('dev', '1');
+      else url.searchParams.delete('dev');
+      window.history.replaceState({}, '', url);
+      if (!next) setSelectedCluster(null);
+      return next;
+    });
+  };
 
   const [mlReady, setMlReady] = useState(false);
   const [mlProgress, setMlProgress] = useState('Loading model...');
@@ -243,6 +257,8 @@ function App() {
         setCamera={setCamera}
         isSidebarOpen={isSidebarOpen}
         setIsSidebarOpen={setIsSidebarOpen}
+        devMode={devMode}
+        onToggleDevMode={toggleDevMode}
       />
       <div className="canvas-wrapper">
         <Canvas

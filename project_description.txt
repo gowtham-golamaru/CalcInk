@@ -1,11 +1,17 @@
-CalcInk — Offline Handwritten Math Solver
-Tech Stack: React 19, Vite, HTML5 Canvas, Web Workers, ONNX Runtime Web (WASM), JavaScript
+CalcInk — Offline-First Handwritten Math Solver
+Tech Stack: React 19, Vite, HTML5 Canvas, Web Workers, ONNX Runtime Web (WASM SIMD), Service Worker (PWA), Vitest
 
 Short Summary:
-A purely client-side, offline web application for handwritten math recognition and evaluation. Combines an interactive HTML5 Canvas drawing engine with a non-blocking Web Worker ML pipeline (ONNX MNIST CNN for digits + geometric heuristics for operators) and a safe recursive-descent BODMAS parser.
+An offline-first, client-side web application for handwritten math recognition and evaluation. Supports multi-line and side-by-side equations, solving each expression as soon as '=' is written using a Web Worker pipeline (2D Union-Find segmentation, geometric operator classification, and ONNX MNIST inference) plus an AST recursive-descent BODMAS parser.
+
+CV / Resume Bullet Points:
+- Built a 100% client-side handwritten math canvas with pan/zoom controls, undo/redo persistence, chronological point/area-polygon eraser clipping, and PNG export in React and HTML5 Canvas.
+- Offloaded eraser clipping, 2D Union-Find stroke segmentation (with polyline-distance overlapping-box disambiguation), OffscreenCanvas 28x28 center-of-mass preprocessing, and mnist-8.onnx WASM SIMD inference (onnxruntime-web) to a Web Worker with cluster memoization and monotonic request sequencing.
+- Implemented scale-invariant geometric operator heuristics (+, -, *, /, =, ., (, )), an AST recursive-descent BODMAS parser with step-by-step evaluation traces, incremental solved-equation memory, inline expression correction, and running totals.
+- Added an in-browser Dev/Eval mode (?dev=1 / DEV toggle) for ground-truth cluster labeling, confusion-matrix accuracy/precision/recall evaluation, and median/p95 latency benchmarking, backed by Vitest unit tests and GitHub Actions CI.
 
 Architecture Overview:
-1. Stroke Capture (Canvas.jsx): Captures freehand coordinate paths with camera pan/zoom and undo/redo state (useHistory.js).
-2. Stroke Segmentation (strokeSegmenter.js): Groups raw strokes into character clusters by spatial proximity and groups clusters into lines in mlWorker.js.
-3. Hybrid Recognition (operatorClassifier.js + mlWorker.js): Classifies operators via geometric stroke heuristics and digits (0-9) via the mnist-8.onnx model running on onnxruntime-web.
-4. Expression Evaluation (mathSolver.js): Parses and evaluates the recognized expression using a recursive-descent parser.
+1. Stroke Capture (Canvas.jsx): Captures freehand paths with pan/zoom, undo/redo (useHistory.js), and PNG export.
+2. Web Worker Pipeline (mlWorker.js): Runs clipErasedStrokes, 2D Union-Find segmentation & multi-equation splitting (strokeSegmenter.js), geometric operator heuristics (operatorClassifier.js), and cached mnist-8.onnx inference.
+3. Memory & Evaluation (equationMemory.js + mathSolver.js): Caches solved equations by strokeIds/source, supports inline manual correction and running totals, and evaluates expressions via an AST recursive-descent parser.
+4. Offline PWA (public/sw.js + manifest.webmanifest): Pre-caches the app shell and ONNX model and runtime-caches WASM binaries for offline reloads.

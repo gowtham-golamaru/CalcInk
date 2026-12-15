@@ -50,7 +50,7 @@ Main Thread (src/App.jsx)
 
 To collect reproducible accuracy and latency benchmarks using your own handwriting:
 
-1. Start the app with debug mode enabled: `http://localhost:5173/?dev=1`
+1. Open the app and click the **DEV** button in the sidebar footer (or append `?dev=1` to the URL).
 2. Write expressions covering all supported symbols (`0-9`, `+`, `-`, `*`, `/`, `=`, `.`, `(`, `)`) across roughly 15 samples per symbol.
 3. Click the colored tag above each cluster box on the canvas to confirm or correct its true label. Only manually confirmed labels are stored in the evaluation dataset (`localStorage`).
 4. Click **Run Eval** in the Dev/Eval panel to compute overall accuracy, per-symbol precision and recall, and the confusion matrix directly against the live WASM model in the browser.
