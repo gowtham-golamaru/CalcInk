@@ -3,6 +3,16 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  server: {
+    warmup: {
+      clientFiles: [
+        './src/main.jsx',
+        './src/App.jsx',
+        './src/components/Toolbar.jsx',
+        './src/components/Canvas.jsx',
+      ],
+    },
+  },
   worker: {
     format: 'es',
   },
