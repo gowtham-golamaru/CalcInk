@@ -10,6 +10,7 @@ ort.env.wasm.simd = true;
 const MNIST_CONFIDENCE_THRESHOLD = 0.45;
 const MAX_CLUSTER_CACHE = 256;
 let session = null;
+let initPromise = null;
 
 // Reusable offscreen canvases and tensor buffer to avoid per-digit allocation
 let workCanvas = null;
@@ -37,21 +38,29 @@ function getClusterCacheKey(cluster) {
 }
 
 async function initModel() {
-  if (session) return;
-  self.postMessage({ type: 'progress', data: { progress: 10, status: 'loading' } });
+  if (session) return session;
+  if (initPromise) return initPromise;
 
-  try {
-    session = await ort.InferenceSession.create('/models/mnist-8.onnx', {
-      executionProviders: ['wasm'],
-    });
-    self.postMessage({ type: 'ready' });
-  } catch (err) {
-    console.error('Failed to load ONNX model:', err);
-    self.postMessage({
-      type: 'progress',
-      data: { progress: -1, status: 'error', message: err.message },
-    });
-  }
+  initPromise = (async () => {
+    self.postMessage({ type: 'progress', data: { progress: 10, status: 'loading' } });
+    try {
+      session = await ort.InferenceSession.create('/models/mnist-8.onnx', {
+        executionProviders: ['wasm'],
+      });
+      self.postMessage({ type: 'ready' });
+      return session;
+    } catch (err) {
+      initPromise = null;
+      console.error('Failed to load ONNX model:', err);
+      self.postMessage({
+        type: 'progress',
+        data: { progress: -1, status: 'error', message: err.message },
+      });
+      return null;
+    }
+  })();
+
+  return initPromise;
 }
 
 function softmax(logits) {

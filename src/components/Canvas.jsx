@@ -23,7 +23,7 @@ export default function Canvas({
   backgroundStyle, activeTool, strokeColor, strokeWidth,
   strokes, setStrokes, eraserMode, lineSubtype, shapeSubtype, camera, setCamera, workerRef,
   mlAnswers = [], onClearPending,
-  devMode = false, debugClusters = [], onSelectDebugCluster, exportRef, latestReqIdRef
+  devMode = false, debugClusters = [], onSelectDebugCluster, exportRef, latestReqIdRef, mlReady = false
 }) {
   const mainRef    = useRef(null);
   const offRef     = useRef(document.createElement('canvas'));
@@ -461,7 +461,7 @@ export default function Canvas({
       });
     }, 600); // Trigger 600ms after user stops drawing
     return () => clearTimeout(idleTimer.current);
-  }, [strokes, workerRef]);
+  }, [strokes, workerRef, mlReady]);
 
   // Wheel zoom around cursor
   useEffect(() => {

@@ -27,7 +27,7 @@ function App() {
   const devMode = useMemo(() => new URLSearchParams(window.location.search).get('dev') === '1', []);
 
   const [mlReady, setMlReady] = useState(false);
-  const [mlProgress, setMlProgress] = useState('');
+  const [mlProgress, setMlProgress] = useState('Loading model...');
   const [mlResult, setMlResult] = useState(null);
   const [solvedMemory, setSolvedMemory] = useState([]);
   const [pendingEquations, setPendingEquations] = useState([]);
@@ -71,60 +71,63 @@ function App() {
     }
   }, [evalDataset]);
 
-  // Initialize Web Worker for ML
+  // Spawn Web Worker and load ONNX model asynchronously after first paint
   useEffect(() => {
-    workerRef.current = new Worker(new URL('./mlWorker.js', import.meta.url), { type: 'module' });
+    let cancelled = false;
 
-    workerRef.current.onmessage = (e) => {
-      if (e.data.type === 'progress') {
-        if (e.data.data.status === 'error') {
-          setMlProgress(`Error loading ML: ${e.data.data.message}`);
-        } else {
-          setMlProgress(`Loading ML: ${Math.round(e.data.data.progress || 0)}%`);
-        }
-      }
-      if (e.data.type === 'ready') {
-        setMlReady(true);
-        setMlProgress('');
-      }
-      if (e.data.type === 'eval_result') {
-        setEvalPredictions(e.data.predictions || []);
-      }
-      if (e.data.type === 'result') {
-        if (typeof e.data.id === 'number' && e.data.id < latestReqIdRef.current) {
-          return; // Drop stale out-of-order worker response
-        }
-        const equations = e.data.equations || [];
-        setSolvedMemory((prev) => {
-          const { nextMemory, pendingEquations: nextPending } = reconcileSolvedMemory(prev, equations);
-          setPendingEquations(nextPending);
-          return nextMemory;
-        });
+    const startWorker = () => {
+      if (cancelled) return;
+      const worker = new Worker(new URL('./mlWorker.js', import.meta.url), { type: 'module' });
+      workerRef.current = worker;
 
-        if (e.data.debugClusters) {
-          setDebugClusters(e.data.debugClusters);
+      worker.onmessage = (e) => {
+        if (e.data.type === 'progress') {
+          if (e.data.data.status === 'error') {
+            setMlProgress(`Error loading model: ${e.data.data.message}`);
+          } else {
+            setMlProgress('Loading model...');
+          }
         }
-        if (e.data.timing) {
-          setTimings((prev) => [...prev.slice(-49), e.data.timing]);
+        if (e.data.type === 'ready') {
+          setMlReady(true);
+          setMlProgress('');
         }
-      }
+        if (e.data.type === 'eval_result') {
+          setEvalPredictions(e.data.predictions || []);
+        }
+        if (e.data.type === 'result') {
+          if (typeof e.data.id === 'number' && e.data.id < latestReqIdRef.current) {
+            return;
+          }
+          const equations = e.data.equations || [];
+          setSolvedMemory((prev) => {
+            const { nextMemory, pendingEquations: nextPending } = reconcileSolvedMemory(prev, equations);
+            setPendingEquations(nextPending);
+            return nextMemory;
+          });
+
+          if (e.data.debugClusters) {
+            setDebugClusters(e.data.debugClusters);
+          }
+          if (e.data.timing) {
+            setTimings((prev) => [...prev.slice(-49), e.data.timing]);
+          }
+        }
+      };
+
+      worker.postMessage({ type: 'load' });
     };
 
-    // Defer heavy WASM model initialization until after first paint
-    const scheduleLoad = window.requestIdleCallback
-      ? (cb) => window.requestIdleCallback(cb, { timeout: 300 })
-      : (cb) => window.setTimeout(cb, 120);
-    const cancelLoad = window.cancelIdleCallback
-      ? (id) => window.cancelIdleCallback(id)
-      : (id) => window.clearTimeout(id);
-
-    const loadTaskId = scheduleLoad(() => {
-      workerRef.current?.postMessage({ type: 'load' });
+    // Wait for first paint frame so Toolbar + Canvas render immediately
+    const rafId = window.requestAnimationFrame(() => {
+      window.setTimeout(startWorker, 0);
     });
 
     return () => {
-      cancelLoad(loadTaskId);
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
       workerRef.current?.terminate();
+      workerRef.current = null;
     };
   }, []);
 
@@ -262,6 +265,7 @@ function App() {
           onSelectDebugCluster={setSelectedCluster}
           exportRef={exportRef}
           latestReqIdRef={latestReqIdRef}
+          mlReady={mlReady}
         />
 
         {/* ML Overlay */}
@@ -280,11 +284,11 @@ function App() {
             fontFamily: 'monospace',
             fontSize: '18px',
             color: '#111827',
-            display: mlProgress || mlResult ? 'block' : 'none',
+            display: !mlReady || mlProgress || mlResult ? 'block' : 'none',
           }}
         >
           {!mlReady ? (
-            <span style={{ color: '#6b7280', fontSize: '14px' }}>⏳ {mlProgress}</span>
+            <span style={{ color: '#6b7280', fontSize: '14px' }}>{mlProgress || 'Loading model...'}</span>
           ) : Array.isArray(mlResult) && mlResult.length > 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {mlResult.map((item, idx) => (
