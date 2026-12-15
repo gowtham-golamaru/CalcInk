@@ -2,11 +2,12 @@ import { solveMathWithSteps } from './mathSolver.js';
 
 const sameIds = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
 
-/**
+/*
  * Reconciles newly recognized equations from the ML worker against cached
  * solved equations: unchanged lines stay locked, edited lines are replaced,
  * and expressions without a trailing `=` remain pending.
  */
+
 export function reconcileSolvedMemory(prevMemory, equations) {
   const solvedNow = [];
   const pendingEquations = [];
@@ -103,10 +104,11 @@ export function isPointErased(p, eraser) {
   return false;
 }
 
-/**
+/*
  * Evicts any solved equation whose strokes were removed (Undo/Clear)
  * or touched by an eraser stroke drawn AFTER the pen stroke.
  */
+
 export function evictInvalidatedMemory(prevMemory, strokes) {
   if (!strokes || strokes.length === 0) return [];
   if (!prevMemory || prevMemory.length === 0) return prevMemory;
@@ -142,11 +144,12 @@ export function evictInvalidatedMemory(prevMemory, strokes) {
   return filtered.length === prevMemory.length ? prevMemory : filtered;
 }
 
-/**
+/*
  * Applies a user's manual text correction to a cached solved equation while
  * preserving its `source` and `strokeIds` so worker updates keep the fix
  * until those strokes are edited or erased.
  */
+
 export function applyManualCorrection(prevMemory, entryId, rawInput) {
   if (!rawInput || !rawInput.trim()) return null;
   const normalized = rawInput.split('=')[0].trim();
@@ -167,9 +170,8 @@ export function applyManualCorrection(prevMemory, entryId, rawInput) {
   );
 }
 
-/**
- * Computes the running sum across all solved equations with numeric answers.
- */
+//Computes the running sum across all solved equations with numeric answers
+
 export function computeRunningTotal(memory) {
   let count = 0;
   let sum = 0;

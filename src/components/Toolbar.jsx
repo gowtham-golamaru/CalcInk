@@ -1,19 +1,19 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Menu, Undo, Redo, Trash2, Hand,
-  PenTool, Highlighter, Eraser, Square, Minus,
-  ZoomIn, ZoomOut, ArrowRight, Circle, Triangle, Download
+  PenTool, Highlighter, Eraser, Minus,
+  ZoomIn, ZoomOut, Download
 } from 'lucide-react';
 import './Toolbar.css';
 
-/* ─── Palettes ─────────────────────────────────────────────────────────────── */
+// Color palettes
 const PEN_COLORS = [
   '#111827','#374151','#dc2626','#ea580c','#d97706',
   '#16a34a','#2563eb','#7c3aed','#db2777','#0891b2','#65a30d','#9f1239'
 ];
 const HIGHLIGHTER_COLORS = ['#fef08a','#bbf7d0','#bfdbfe','#fbcfe8','#fde68a','#a5f3fc'];
 
-/* ─── Line sub-type options ─────────────────────────────────────────────────── */
+// Line sub-type options
 const LINE_SUBTYPES = [
   { id: 'straight',     label: 'Straight Line',     dash: []        },
   { id: 'dotted',       label: 'Dotted Line',        dash: [2, 6]   },
@@ -25,7 +25,7 @@ const LINE_SUBTYPES = [
   { id: 'arc',          label: 'Arc / Curve',        dash: []       },
 ];
 
-/* ─── Shape sub-type options ────────────────────────────────────────────────── */
+// Shape sub-type options
 const SHAPE_SUBTYPES = [
   { id: 'rectangle',        label: 'Rectangle'          },
   { id: 'rounded-rect',     label: 'Rounded Rectangle'  },
@@ -39,7 +39,7 @@ const SHAPE_SUBTYPES = [
   { id: 'parallelogram',    label: 'Parallelogram'      },
 ];
 
-/* ─── Safe tool config ──────────────────────────────────────────────────────── */
+// Tool panel visibility config
 const DEFAULT_CONFIG = { showColors:false, showThickness:false, showEraserModes:false, showLineTypes:false, showShapeTypes:false, maxThickness:15, colors:[] };
 const TOOL_CONFIG = {
   pen:         { showColors:true,  showThickness:true,  showEraserModes:false, showLineTypes:false, showShapeTypes:false, maxThickness:20, colors:PEN_COLORS },
@@ -49,7 +49,7 @@ const TOOL_CONFIG = {
   eraser:      { showColors:false, showThickness:true,  showEraserModes:true,  showLineTypes:false, showShapeTypes:false, maxThickness:60, colors:[] },
 };
 
-/* ─── Sidebar tools list ────────────────────────────────────────────────────── */
+// Sidebar tools list
 const TOOLS = [
   { id: 'hand',        icon: Hand,        label: 'Pan',        shortcut: 'H' },
   { id: 'pen',         icon: PenTool,     label: 'Pen',        shortcut: 'P' },
@@ -65,7 +65,7 @@ const BG_OPTIONS = [
   { id:'lines', label:'Lines' },
 ];
 
-/* ─── Olympic-ring-style Shapes Icon SVG ────────────────────────────────────── */
+// Shapes icon SVG
 function ShapesIcon({ size = 17 }) {
   const s = size;
   return (
@@ -104,7 +104,7 @@ export default function Toolbar({
 
   return (
     <>
-      {/* ── Docked Left Sidebar ── */}
+      {/* Docked left sidebar */}
       {isSidebarOpen && (
         <div className="docked-sidebar">
           <div className="sidebar-header">
@@ -135,7 +135,7 @@ export default function Toolbar({
             <div className="sidebar-section">
               <span className="sidebar-label">PROPERTIES</span>
 
-              {/* ── Line sub-types ── */}
+              {/* Line sub-types */}
               {config.showLineTypes && (
                 <div className="subtype-list">
                   {LINE_SUBTYPES.map(lt => (
@@ -150,7 +150,7 @@ export default function Toolbar({
                 </div>
               )}
 
-              {/* ── Shape sub-types ── */}
+              {/* Shape sub-types */}
               {config.showShapeTypes && (
                 <div className="subtype-list">
                   {SHAPE_SUBTYPES.map(st => (
@@ -165,7 +165,7 @@ export default function Toolbar({
                 </div>
               )}
 
-              {/* ── Eraser modes ── */}
+              {/* Eraser modes */}
               {config.showEraserModes && (
                 <div className="eraser-modes">
                   {[
@@ -184,7 +184,7 @@ export default function Toolbar({
                 </div>
               )}
 
-              {/* ── Thickness ── */}
+              {/* Thickness */}
               {config.showThickness && (
                 <div className="prop-row">
                   <label>Size <strong>{strokeWidth}</strong></label>
@@ -206,7 +206,7 @@ export default function Toolbar({
                 </div>
               )}
 
-              {/* ── Color palette ── */}
+              {/* Color palette */}
               {config.showColors && (
                 <div className="prop-row">
                   <label>Color</label>
@@ -252,7 +252,7 @@ export default function Toolbar({
         </div>
       )}
 
-      {/* ── Hamburger ── */}
+      {/* Sidebar toggle */}
       <button
         className="hamburger-btn"
         onClick={() => setIsSidebarOpen(o => !o)}
@@ -262,7 +262,7 @@ export default function Toolbar({
         <Menu size={18}/>
       </button>
 
-      {/* ── Zoom bar ── */}
+      {/* Zoom controls */}
       <div className="zoom-bar">
         <button className="icon-btn" onClick={() => setCamera(p => ({ ...p, zoom: Math.max(0.1, +( p.zoom - 0.1).toFixed(1)) }))}><ZoomOut size={16}/></button>
         <span className="zoom-pct">{Math.round(camera.zoom * 100)}%</span>

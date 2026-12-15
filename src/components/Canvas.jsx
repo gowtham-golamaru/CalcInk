@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { isPointErased } from '../utils/equationMemory';
 import './Canvas.css';
 
-/* ─── Helpers ─────────────────────────────────────────────────────────────── */
+// Geometry helpers
 const distToSegmentSq = (p, v, w) => {
   const l2 = (w.x-v.x)**2 + (w.y-v.y)**2;
   if (l2 === 0) return (p.x-v.x)**2 + (p.y-v.y)**2;
@@ -19,7 +19,7 @@ function arrowHead(ctx, from, to, size = 10) {
   ctx.lineTo(to.x - size*Math.cos(angle+Math.PI/6), to.y - size*Math.sin(angle+Math.PI/6));
 }
 
-/* ─── Canvas Component ────────────────────────────────────────────────────── */
+// Main interactive canvas component
 export default function Canvas({
   backgroundStyle, activeTool, strokeColor, strokeWidth,
   strokes, setStrokes, eraserMode, lineSubtype, shapeSubtype, camera, setCamera, workerRef,
@@ -50,10 +50,9 @@ export default function Canvas({
   useEffect(() => { clearPendingRef.current = onClearPending; }, [onClearPending]);
   useEffect(() => { reqIdRef.current = latestReqIdRef; }, [latestReqIdRef]);
 
-  /* ── toScreen helper (world → canvas CSS px) ── */
-  const ts = (pt, cam) => [(pt.x - cam.x) * cam.zoom, (pt.y - cam.y) * cam.zoom];
+  // World to screen conversion helper is defined inside drawStroke as toS
 
-  /* ─── drawStroke ─────────────────────────────────────────────────────────── */
+  // Render a single stroke (pen, highlighter, eraser, shape, or answer text)
   const drawStroke = useCallback((ctx, stroke, cam) => {
     if (!stroke || stroke.points.length === 0) return;
     const { x:cx, y:cy, zoom:z } = cam;
@@ -65,7 +64,7 @@ export default function Canvas({
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
 
-    /* ── Erasers ── */
+    // Erasers
     if (stroke.tool === 'point-eraser') {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.strokeStyle = 'rgba(0,0,0,1)';
@@ -90,7 +89,7 @@ export default function Canvas({
       ctx.restore(); return;
     }
 
-    /* ── Highlighter — draw BEHIND other strokes by using lower globalCompositeOperation ── */
+    // Highlighter draws underneath existing strokes using destination-over
     if (stroke.tool === 'highlighter') {
       ctx.globalCompositeOperation = 'destination-over'; // renders under existing pixels
       ctx.globalAlpha  = 0.5;
@@ -119,11 +118,11 @@ export default function Canvas({
       ctx.restore(); return;
     }
 
-    /* ── Standard pen / shape ── */
+    // Standard pen / shape
     ctx.strokeStyle = stroke.color;
     ctx.lineWidth   = stroke.width * z;
 
-    /* ── Line subtypes ── */
+    // Line subtypes
     if (stroke.type === 'line') {
       if (stroke.points.length < 2) { ctx.restore(); return; }
       const start = stroke.points[0];
@@ -178,7 +177,7 @@ export default function Canvas({
       ctx.restore(); return;
     }
 
-    /* ── Shape subtypes ── */
+    // Shape subtypes
     if (stroke.type === 'shape') {
       if (stroke.points.length < 2) { ctx.restore(); return; }
       const s = stroke.points[0];
@@ -250,7 +249,7 @@ export default function Canvas({
       ctx.restore(); return;
     }
 
-    /* ── Text (ML Answers) ── */
+    // Text (ML answers)
     if (stroke.type === 'text') {
       const [tx, ty] = toS(stroke.points[0]);
       ctx.font = `600 ${Math.max(20, stroke.fontSize * z)}px "Inter", sans-serif`;
@@ -260,7 +259,7 @@ export default function Canvas({
       ctx.restore(); return;
     }
 
-    /* ── Freehand pen ── */
+    // Freehand pen
     const pts = stroke.points;
     ctx.beginPath();
     if (pts.length === 1) {
@@ -283,7 +282,7 @@ export default function Canvas({
     ctx.restore();
   }, []);
 
-  /* ─── Offscreen cache ───────────────────────────────────────────────────── */
+  // Offscreen cache for committed strokes
   const rebuildCache = useCallback(() => {
     const os  = offRef.current;
     const ctx = os.getContext('2d');
@@ -291,7 +290,7 @@ export default function Canvas({
     strokesRef.current.forEach(s => drawStroke(ctx, s, camRef.current));
   }, [drawStroke]);
 
-  /* ─── Render main canvas ────────────────────────────────────────────────── */
+  // Composite cached strokes, active stroke, answers, and debug boxes onto main canvas
   const renderMain = useCallback(() => {
     const main = mainRef.current;
     if (!main) return;
@@ -384,7 +383,7 @@ export default function Canvas({
     }
   }, [drawStroke, activeTool, eraserMode, mlAnswers, devMode, debugClusters]);
 
-  /* ─── Resize ────────────────────────────────────────────────────────────── */
+  // Resize observer
   const resizeCanvas = useCallback(() => {
     const main = mainRef.current;
     if (!main || !main.parentElement) return;
@@ -438,7 +437,7 @@ export default function Canvas({
     };
   }, [exportRef]);
 
-  /* ─── ML Inference Trigger ──────────────────────────────────────────────── */
+  // Debounced ML inference trigger
   useEffect(() => {
     clearTimeout(idleTimer.current);
     if (!workerRef?.current || strokes.length === 0) {
@@ -496,7 +495,7 @@ export default function Canvas({
     return () => clearTimeout(idleTimer.current);
   }, [strokes, workerRef]);
 
-  /* ─── Wheel zoom ────────────────────────────────────────────────────────── */
+  // Wheel zoom around cursor
   useEffect(() => {
     const main = mainRef.current;
     if (!main) return;
@@ -520,7 +519,7 @@ export default function Canvas({
     return () => main.removeEventListener('wheel', handler);
   }, [setCamera]);
 
-  /* ─── Coordinate helper ─────────────────────────────────────────────────── */
+  // Screen to world coordinate conversion
   const toWorld = (clientX, clientY) => {
     const rect = mainRef.current.getBoundingClientRect();
     return {
@@ -529,7 +528,7 @@ export default function Canvas({
     };
   };
 
-  /* ─── Pointer events ────────────────────────────────────────────────────── */
+  // Pointer handlers
   const onPointerDown = (e) => {
     e.currentTarget.setPointerCapture(e.pointerId);
 
@@ -690,7 +689,7 @@ export default function Canvas({
     setCurrentStroke(null);
   };
 
-  /* ─── Cursor ────────────────────────────────────────────────────────────── */
+  // Dynamic tool cursor
   let cursor = 'crosshair';
   if (activeTool === 'hand') cursor = isPanning ? 'grabbing' : 'grab';
   if (activeTool === 'eraser') {

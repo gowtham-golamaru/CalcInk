@@ -1,68 +1,106 @@
 # CalcInk
 
-[![CI](https://github.com/gowtham-golamaru/CalcInk/actions/workflows/ci.yml/badge.svg)](https://github.com/gowtham-golamaru/CalcInk/actions/workflows/ci.yml)
+CalcInk is an offline-first, client-side web application for handwritten mathematical expression recognition and evaluation. It supports multi-line and side-by-side equations, solving each expression automatically once a trailing `=` is written.
 
-A purely offline, client-side web application for handwritten math recognition and evaluation. Supports **multi-line** and **side-by-side** equations, solving each expression as soon as you write `=`.
+---
 
-> **Live Demo:** *(Pending deployment)*
+## Key Capabilities
+
+- **100% Client-Side Inference:** Runs entirely in the browser inside a dedicated Web Worker using `onnxruntime-web` (WebAssembly) and `mnist-8.onnx` (~26 KB), with zero backend API calls.
+- **Offline-First PWA:** Pre-caches the application shell, ONNX model, and WASM binaries via a Service Worker (`public/sw.js`) so the app continues to load and run offline.
+- **Multi-Line & Multi-Equation Segmentation:** Uses iterative Union-Find 2D connected components with polyline proximity checks to separate overlapping bounding boxes, group lines, and split side-by-side equations.
+- **Hybrid Operator + Digit Pipeline:** Scale-invariant geometric rules classify `+`, `-`, `*`, `/`, `=`, `.`, `(`, and `)`, while remaining character clusters are normalized by center-of-mass onto a 28x28 tensor for MNIST inference.
+- **Incremental Equation Memory:** Caches solved equations by `strokeIds` and recognized source string, evicting or replacing stale answers on undo, point/area-polygon erasures, or line edits.
+- **AST Math Parser & Trace:** Evaluates arithmetic expressions with a recursive-descent AST parser (supporting operator precedence, parentheses, unary signs, and division-by-zero handling without `eval()`), producing step-by-step evaluation traces.
+- **Inline Correction & Running Total:** Allows click-to-edit overrides on solved expressions (preserved across worker updates until strokes change) and computes a running sum across multiple solved equations.
+- **In-Browser Evaluation Mode (`?dev=1`):** Provides cluster bounding boxes, confidence tags, ground-truth labeling, JSON dataset export, median/p95 latency tracking, precision/recall metrics, and a confusion matrix.
 
 ---
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  Canvas["HTML5 Canvas (Pan/Zoom, Undo/Redo, PNG Export)"] -->|unsolved strokes| Worker["Web Worker (mlWorker.js)"]
-  Worker --> Seg["2D Union-Find Segmenter (strokeSegmenter.js)"]
-  Seg --> Op["Geometric Operator Classifier (operatorClassifier.js)"]
-  Op -->|null / digit| MNIST["onnxruntime-web (mnist-8.onnx, 28x28 CoM)"]
-  Op -->|"+ - * / = . ( )"| Eq["Equation Grouping & '=' Split"]
-  MNIST --> Eq
-  Eq --> Mem["Incremental Equation Memory (equationMemory.js)"]
-  Mem --> Solver["Recursive-Descent BODMAS Parser (mathSolver.js)"]
+```text
+HTML5 Canvas (pan/zoom, undo/redo, PNG export, chronological eraser clipping)
+  |
+  v  (debounced active strokes + monotonic requestId)
+Web Worker (src/mlWorker.js)
+  |--> 2D Union-Find Segmenter (src/utils/strokeSegmenter.js)
+  |--> Geometric Operator Classifier (src/utils/operatorClassifier.js)
+  |--> Reusable 28x28 Center-of-Mass Tensor + ONNX Runtime Web (mnist-8.onnx)
+  |--> Cluster Inference Cache + Equation Splitter ('=')
+  |
+  v  (equations, debugClusters, segmentMs / classifyMs timings)
+Main Thread (src/App.jsx)
+  |--> Incremental Memory Reconciliation (src/utils/equationMemory.js)
+  |--> AST Recursive-Descent Evaluator (src/utils/mathSolver.js)
 ```
 
 ---
 
-## Design Decisions
+## Engineering Design Decisions
 
-- **100% Client-Side, Offline-First PWA:** Inference runs inside a dedicated Web Worker using `onnxruntime-web` (WASM) with `mnist-8.onnx` (~26 KB), and a Service Worker (`public/sw.js`) caches the app shell, `.wasm`, and `.onnx` model for full offline reloads.
-- **Monotonic Worker Request Sequencing:** Uses increasing request IDs (`latestReqIdRef`) to drop stale out-of-order Web Worker responses after rapid undo/erase actions.
-- **Hybrid Geometry + CNN:** Deterministic scale-invariant geometric rules classify `+`, `-`, `*`, `/`, `=`, `.`, `(`, and `)` (including chord-deviation straightness checks so 2-stroke digits like `4`, `5`, and `7` fall through to MNIST).
-- **2D Union-Find Segmentation:** Clusters strokes by 2D proximity (with center-X checks for zero-width `÷` dots and non-flat percentile scaling), then splits lines and side-by-side equations on wide horizontal gaps.
-- **Incremental `solvedMemory` Caching:** Once an equation ending with `=` is solved, its `strokeIds` and `source` are cached, while undo, point/area-polygon erasers (`isPointInPolygon`), or edits automatically evict or replace stale answers.
-- **AST Recursive-Descent Parser:** Evaluates `+`, `-`, `*`, `/`, parentheses, unary signs, and division-by-zero without `eval()`, producing step-by-step BODMAS evaluation traces.
+1. **Web Worker + WASM Isolation:** Offloading segmentation, `OffscreenCanvas` rendering, and ONNX inference off the main UI thread keeps freehand ink capture responsive at 60 FPS.
+2. **Polyline Distance Over Pure Bounding Boxes:** Rectangular bounding boxes of diagonal or curved symbols (such as `/`, `(`, or slanted digits) often overlap neighboring digits. Checking subsampled segment-to-segment distance and intersections prevents false merges while keeping multi-stroke digits (`4`, `5`, `7`) intact.
+3. **Chronological & Polygon Eraser Semantics:** Erasers are applied strictly to pen strokes drawn before them, and area-lasso erasers use point-in-polygon checks so interior strokes are removed cleanly from both canvas state and equation memory.
+4. **Monotonic Request Sequencing:** Assigning incrementing `requestId` values to worker predictions ensures out-of-order responses from slower runs never overwrite newer canvas state after rapid undo or clear actions.
 
 ---
 
-## Evaluation & Latency (`?dev=1`)
+## Measuring Metrics for Evaluation & CV Reporting
 
-Open the app with `?dev=1` in the URL to enable the **Dev / Eval Overlay**:
-- Color-coded bounding boxes (**blue** = operator, **green** = digit, **red** = rejected below softmax confidence threshold).
-- Click any cluster tag to confirm/correct its ground-truth label and export confirmed JSON samples.
-- Run in-browser evaluation to compute overall accuracy, per-symbol precision/recall, and a confusion matrix, plus live **median** and **p95** segmentation/classification latency.
+To collect reproducible accuracy and latency benchmarks using your own handwriting:
 
-| Metric | Value | Notes |
-| --- | --- | --- |
-| Model | `mnist-8.onnx` (~26 KB) | Digits `0–9`, 28×28 center-of-mass normalized |
-| Operators | `+ - * / = . ( )` | Scale-invariant geometric heuristics |
-| Unit Tests | `npm test` (Vitest) | Parser, segmenter, operator classifier, memory |
+1. Start the app with debug mode enabled: `http://localhost:5173/?dev=1`
+2. Write expressions covering all supported symbols (`0-9`, `+`, `-`, `*`, `/`, `=`, `.`, `(`, `)`) across roughly 15 samples per symbol.
+3. Click the colored tag above each cluster box on the canvas to confirm or correct its true label. Only manually confirmed labels are stored in the evaluation dataset (`localStorage`).
+4. Click **Run Eval** in the Dev/Eval panel to compute overall accuracy, per-symbol precision and recall, and the confusion matrix directly against the live WASM model in the browser.
+5. Record **Segment** and **Classify** median and p95 latencies reported in the same panel across your runs, and click **Export JSON** to archive your confirmed test dataset.
 
 ---
 
 ## Known Limitations
 
-- **Digits & Arithmetic Only:** `mnist-8.onnx` only recognizes `0–9`; algebraic variables (`x`, `y`), square roots, and vertical fractions are not supported.
-- **Touching Digits:** Digits written touching each other in a single stroke cannot be split by connected-component clustering.
-- **Single-Stroke Slashes (`/`):** A heavily slanted `1` can occasionally resemble `/`.
+- **Arithmetic Scope Only:** `mnist-8.onnx` classifies digits `0-9`; algebraic variables (`x`, `y`), exponents, roots, and stacked vertical fractions are not supported.
+- **Touching Characters:** Digits drawn touching each other in a continuous stroke cannot be separated by connected-component clustering.
+- **Single-Stroke Slashes:** Heavily slanted `1` strokes can occasionally satisfy the single-stroke `/` diagonal heuristic.
 
 ---
 
-## Setup & Run
+## Project Structure
+
+```text
+CalcInk/
+├── .github/workflows/ci.yml        # GitHub Actions CI (npm ci, test, build)
+├── public/
+│   ├── models/mnist-8.onnx         # Pre-trained MNIST CNN (~26 KB)
+│   ├── ort-wasm*.wasm              # ONNX Runtime WebAssembly binaries
+│   ├── manifest.webmanifest        # PWA manifest
+│   └── sw.js                       # Offline-first Service Worker
+├── src/
+│   ├── components/
+│   │   ├── Canvas.jsx              # Pan/zoom canvas, ink capture, debug boxes
+│   │   ├── DebugPanel.jsx          # ?dev=1 labeler, eval metrics, latency stats
+│   │   └── Toolbar.jsx             # Tool selection, properties, PNG export
+│   ├── hooks/useHistory.js         # Undo/redo stack with localStorage sync
+│   ├── utils/
+│   │   ├── equationMemory.js       # Solved-line caching, polygon eraser eviction
+│   │   ├── mathSolver.js           # Recursive-descent AST parser and step trace
+│   │   ├── operatorClassifier.js   # Scale-invariant geometric operator rules
+│   │   └── strokeSegmenter.js      # 2D Union-Find clustering & line splitting
+│   ├── App.jsx                     # Application state, inline edit, running total
+│   ├── main.jsx                    # Entry point & production SW registration
+│   └── mlWorker.js                 # Web Worker inference & cluster caching
+└── tests/pipeline.test.js          # Vitest unit tests (seeded stroke builders)
+```
+
+---
+
+## Setup & Commands
 
 ```bash
 npm install
-npm run dev      # start dev server (append ?dev=1 for debug/eval mode)
-npm test         # run Vitest unit tests
-npm run build    # build static bundle into dist/
+npm run dev      # Start local dev server (append ?dev=1 for debug/eval mode)
+npm test         # Run Vitest unit tests
+npm run lint     # Run oxlint static analysis
+npm run build    # Build static production bundle into dist/
 ```
